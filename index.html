@@ -17,6 +17,7 @@
     </div>
     <div class="topbar-actions">
       <button id="btn-pulse" class="btn btn-primary">Forward Pass</button>
+      <button id="btn-pause" class="btn">Pause</button>
       <button id="btn-auto" class="btn">Auto-Pulse: ON</button>
       <button id="btn-cmd" class="btn btn-ghost" title="Open Command Palette">
         <span>Commands</span>
@@ -74,12 +75,15 @@
             <span>Architecture</span>
             <select id="preset-select">
               <option value="4,8,8,6,3" selected>Deep Classifier (4-8-8-6-3)</option>
+              <option value="3,5,3">Compact (3-5-3)</option>
+              <option value="4,8,8,4">Deep (4-8-8-4)</option>
+              <option value="4,6,4,2">Classifier (4-6-4-2)</option>
               <option value="3,6,6,2">Compact MLP (3-6-6-2)</option>
               <option value="6,10,12,8,4">Wide Encoder (6-10-12-8-4)</option>
             </select>
           </label>
           <label class="control-row">
-            <span>Pulse Speed</span>
+            <span>Pulse Speed <span id="speed-value" class="muted">1.2x</span></span>
             <input id="speed-slider" type="range" min="0.5" max="2.5" step="0.1" value="1.2" />
           </label>
           <button id="btn-randomize" class="btn btn-full">Randomize Weights</button>

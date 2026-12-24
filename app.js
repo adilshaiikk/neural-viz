@@ -11,7 +11,9 @@
   const fpsLabel = document.getElementById('fps-label');
   const presetSelect = document.getElementById('preset-select');
   const speedSlider = document.getElementById('speed-slider');
+  const speedValue = document.getElementById('speed-value');
   const btnPulse = document.getElementById('btn-pulse');
+  const btnPause = document.getElementById('btn-pause');
   const btnAuto = document.getElementById('btn-auto');
   const btnRandomize = document.getElementById('btn-randomize');
   const btnCmd = document.getElementById('btn-cmd');
@@ -27,6 +29,7 @@
   let selectedNode = null;
   let hoveredNode = null;
   let autoPulse = true;
+  let isPaused = false;
   let pulseSpeed = 1.2;
   let lastAutoPulse = 0;
 
@@ -207,7 +210,7 @@
       lastFpsTime = now;
     }
 
-    if (autoPulse && now - lastAutoPulse > 1800 / pulseSpeed) {
+    if (!isPaused && autoPulse && now - lastAutoPulse > 1800 / pulseSpeed) {
       triggerForwardPass();
       lastAutoPulse = now;
     }
@@ -234,17 +237,21 @@
     // Update & draw pulses
     for (let i = pulses.length - 1; i >= 0; i--) {
       const p = pulses[i];
-      if (p.delay > 0) {
-        p.delay -= dt * pulseSpeed;
-        continue;
-      }
-      p.progress += dt * 1.4 * pulseSpeed;
-      if (p.progress >= 1) {
-        p.edge.dst.activation = +(
-          1 / (1 + Math.exp(-(p.edge.src.activation * p.edge.weight + p.edge.dst.bias)))
-        ).toFixed(3);
-        p.edge.dst.glow = 1;
-        pulses.splice(i, 1);
+      if (!isPaused) {
+        if (p.delay > 0) {
+          p.delay -= dt * pulseSpeed;
+          continue;
+        }
+        p.progress += dt * 1.4 * pulseSpeed;
+        if (p.progress >= 1) {
+          p.edge.dst.activation = +(
+            1 / (1 + Math.exp(-(p.edge.src.activation * p.edge.weight + p.edge.dst.bias)))
+          ).toFixed(3);
+          p.edge.dst.glow = 1;
+          pulses.splice(i, 1);
+          continue;
+        }
+      } else if (p.delay > 0) {
         continue;
       }
 
@@ -307,6 +314,10 @@
   });
 
   btnPulse.addEventListener('click', triggerForwardPass);
+  btnPause.addEventListener('click', () => {
+    isPaused = !isPaused;
+    btnPause.textContent = isPaused ? 'Resume' : 'Pause';
+  });
   btnAuto.addEventListener('click', () => {
     autoPulse = !autoPulse;
     btnAuto.textContent = `Auto-Pulse: ${autoPulse ? 'ON' : 'OFF'}`;
@@ -317,11 +328,17 @@
   });
   speedSlider.addEventListener('input', (e) => {
     pulseSpeed = parseFloat(e.target.value);
+    if (speedValue) speedValue.textContent = `${pulseSpeed.toFixed(1)}x`;
   });
 
   // Command Palette
   const commands = [
     { name: 'Trigger Forward Pass', hint: 'Space', run: triggerForwardPass },
+    {
+      name: 'Pause / Resume Propagation',
+      hint: 'Playback',
+      run: () => btnPause.click(),
+    },
     {
       name: 'Toggle Auto-Pulse',
       hint: 'Animation',
@@ -331,6 +348,30 @@
       name: 'Randomize Synaptic Weights',
       hint: 'Reset',
       run: () => buildNetwork(architecture),
+    },
+    {
+      name: 'Preset: Compact (3-5-3)',
+      hint: 'Architecture',
+      run: () => {
+        presetSelect.value = '3,5,3';
+        buildNetwork([3, 5, 3]);
+      },
+    },
+    {
+      name: 'Preset: Deep (4-8-8-4)',
+      hint: 'Architecture',
+      run: () => {
+        presetSelect.value = '4,8,8,4';
+        buildNetwork([4, 8, 8, 4]);
+      },
+    },
+    {
+      name: 'Preset: Classifier (4-6-4-2)',
+      hint: 'Architecture',
+      run: () => {
+        presetSelect.value = '4,6,4,2';
+        buildNetwork([4, 6, 4, 2]);
+      },
     },
     {
       name: 'Preset: Deep Classifier (4-8-8-6-3)',

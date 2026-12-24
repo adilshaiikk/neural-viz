@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.0] - 2026-12-24
+
+### Added
+- Network topology presets: Compact (3-5-3), Deep (4-8-8-4), and Classifier (4-6-4-2) in both the Network Controls selector and Command Palette.
+- Pause/Resume propagation toggle (`btn-pause` and Command Palette entry) to freeze and resume signal pulses.
+- Live pulse speed multiplier readout (`1.2x`) alongside the pulse speed slider.
+
 ## [1.0.0] - 2026-12-24
 
 ### Added
