@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NEURAL — AI Neural Network Visualization</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="spotlight" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <h1 class="kinetic-title" data-kinetic="NEURAL">NEURAL</h1>
+      <span class="badge">v2.4 // LIVE</span>
+    </div>
+    <div class="topbar-actions">
+      <button id="btn-pulse" class="btn btn-primary">Forward Pass</button>
+      <button id="btn-auto" class="btn">Auto-Pulse: ON</button>
+      <button id="btn-cmd" class="btn btn-ghost" title="Open Command Palette">
+        <span>Commands</span>
+        <kbd>Ctrl+K</kbd>
+      </button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="canvas-stage">
+      <canvas id="neural-canvas"></canvas>
+      <div class="stage-overlay-top">
+        <div class="pill" id="arch-label">Architecture: 4 → 8 → 8 → 6 → 3</div>
+        <div class="pill" id="fps-label">60 FPS</div>
+      </div>
+      <div class="stage-overlay-bottom">
+        <span>Click any node to inspect</span>
+        <span>•</span>
+        <span>Press <kbd>Space</kbd> for pulse</span>
+        <span>•</span>
+        <span><kbd>Ctrl+K</kbd> for commands</span>
+      </div>
+    </section>
+
+    <aside class="inspector-panel">
+      <div class="panel-section">
+        <div class="panel-header">
+          <h2>Node &amp; Layer Inspector</h2>
+          <span id="inspector-badge" class="chip">Ready</span>
+        </div>
+        <div id="inspector-content" class="inspector-body">
+          <p class="muted">Select a neuron on the canvas to inspect its activation, bias, and synaptic weights.</p>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="panel-header">
+          <h2>Activation Heatmap</h2>
+          <span class="chip">Live Matrix</span>
+        </div>
+        <canvas id="heatmap-canvas" width="300" height="150"></canvas>
+        <div class="heatmap-legend">
+          <span>0.00</span>
+          <div class="legend-bar"></div>
+          <span>1.00</span>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="panel-header">
+          <h2>Network Controls</h2>
+        </div>
+        <div class="controls-grid">
+          <label class="control-row">
+            <span>Architecture</span>
+            <select id="preset-select">
+              <option value="4,8,8,6,3" selected>Deep Classifier (4-8-8-6-3)</option>
+              <option value="3,6,6,2">Compact MLP (3-6-6-2)</option>
+              <option value="6,10,12,8,4">Wide Encoder (6-10-12-8-4)</option>
+            </select>
+          </label>
+          <label class="control-row">
+            <span>Pulse Speed</span>
+            <input id="speed-slider" type="range" min="0.5" max="2.5" step="0.1" value="1.2" />
+          </label>
+          <button id="btn-randomize" class="btn btn-full">Randomize Weights</button>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <div id="cmd-backdrop" class="cmd-backdrop hidden" role="dialog" aria-modal="true" aria-label="Command Palette">
+    <div class="cmd-modal">
+      <div class="cmd-input-wrap">
+        <span class="cmd-icon">⌘</span>
+        <input id="cmd-input" type="text" placeholder="Type a command (e.g. pulse, heatmap, preset, reset)..." autocomplete="off" />
+        <kbd>ESC</kbd>
+      </div>
+      <ul id="cmd-list" class="cmd-list"></ul>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
