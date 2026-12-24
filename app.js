@@ -107,7 +107,61 @@
     archLabel.textContent = `Architecture: ${arch.join(' → ')}`;
     const rect = canvas.parentElement.getBoundingClientRect();
     layoutNetwork(rect.width, rect.height);
+    renderInputVectorControls();
+    runLiveForwardPass();
+  }
+
+  function runLiveForwardPass() {
+    if (!layers.length) return;
+    for (let l = 1; l < layers.length; l++) {
+      for (const dst of layers[l]) {
+        const incoming = edges.filter((e) => e.dst === dst);
+        const z = incoming.reduce((sum, e) => sum + e.src.activation * e.weight, dst.bias);
+        dst.activation = +applyActivation(z).toFixed(3);
+      }
+    }
+    const outPreview = document.getElementById('output-preview');
+    if (outPreview && layers.length) {
+      const vals = layers[layers.length - 1].map((n) => n.activation.toFixed(2)).join(', ');
+      outPreview.textContent = `Out: [${vals}]`;
+    }
     renderHeatmap();
+    if (selectedNode) updateInspector(selectedNode);
+  }
+
+  function renderInputVectorControls() {
+    const container = document.getElementById('input-vector-controls');
+    if (!container || !layers.length) return;
+    container.innerHTML = '';
+    layers[0].forEach((node, idx) => {
+      const row = document.createElement('label');
+      row.className = 'control-row';
+      const label = document.createElement('span');
+      label.textContent = `x${idx} `;
+      const valSpan = document.createElement('span');
+      valSpan.className = 'muted';
+      valSpan.textContent = node.activation.toFixed(2);
+      label.appendChild(valSpan);
+
+      const input = document.createElement('input');
+      input.type = 'number';
+      input.step = '0.05';
+      input.min = '-2';
+      input.max = '2';
+      input.value = node.activation.toFixed(2);
+      input.addEventListener('input', (e) => {
+        const v = parseFloat(e.target.value);
+        if (!Number.isFinite(v)) return;
+        node.activation = +v.toFixed(3);
+        node.glow = 1;
+        valSpan.textContent = node.activation.toFixed(2);
+        runLiveForwardPass();
+      });
+
+      row.appendChild(label);
+      row.appendChild(input);
+      container.appendChild(row);
+    });
   }
 
   function layoutNetwork(width, height) {
