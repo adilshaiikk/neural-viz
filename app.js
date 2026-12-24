@@ -10,6 +10,7 @@
   const archLabel = document.getElementById('arch-label');
   const fpsLabel = document.getElementById('fps-label');
   const presetSelect = document.getElementById('preset-select');
+  const activationSelect = document.getElementById('activation-select');
   const speedSlider = document.getElementById('speed-slider');
   const speedValue = document.getElementById('speed-value');
   const btnPulse = document.getElementById('btn-pulse');
@@ -28,6 +29,13 @@
   let pulses = [];
   let selectedNode = null;
   let hoveredNode = null;
+  let activationFn = 'sigmoid';
+
+  function applyActivation(z, fn = activationFn) {
+    if (fn === 'relu') return Math.max(0, z);
+    if (fn === 'tanh') return Math.tanh(z);
+    return 1 / (1 + Math.exp(-z));
+  }
   let autoPulse = true;
   let isPaused = false;
   let pulseSpeed = 1.2;
@@ -246,8 +254,8 @@
         }
         p.progress += dt * 1.4 * pulseSpeed;
         if (p.progress >= 1) {
-          p.edge.dst.activation = +(
-            1 / (1 + Math.exp(-(p.edge.src.activation * p.edge.weight + p.edge.dst.bias)))
+          p.edge.dst.activation = +applyActivation(
+            p.edge.src.activation * p.edge.weight + p.edge.dst.bias
           ).toFixed(3);
           p.edge.dst.glow = 1;
           pulses.splice(i, 1);
@@ -328,6 +336,11 @@
   presetSelect.addEventListener('change', (e) => {
     buildNetwork(e.target.value.split(',').map(Number));
   });
+  if (activationSelect) {
+    activationSelect.addEventListener('change', (e) => {
+      activationFn = e.target.value;
+    });
+  }
   speedSlider.addEventListener('input', (e) => {
     pulseSpeed = parseFloat(e.target.value);
     if (speedValue) speedValue.textContent = `${pulseSpeed.toFixed(1)}x`;

@@ -14,6 +14,7 @@
       <span class="brand-dot"></span>
       <h1 class="kinetic-title" data-kinetic="NEURAL">NEURAL</h1>
       <span class="badge">v2.4 // LIVE</span>
+      <span class="badge" id="sim-badge">Simulated Weights / Real Forward Pass</span>
     </div>
     <div class="topbar-actions">
       <button id="btn-pulse" class="btn btn-primary">Forward Pass</button>
@@ -80,6 +81,14 @@
               <option value="4,6,4,2">Classifier (4-6-4-2)</option>
               <option value="3,6,6,2">Compact MLP (3-6-6-2)</option>
               <option value="6,10,12,8,4">Wide Encoder (6-10-12-8-4)</option>
+            </select>
+          </label>
+          <label class="control-row">
+            <span>Activation</span>
+            <select id="activation-select">
+              <option value="sigmoid" selected>Sigmoid</option>
+              <option value="relu">ReLU</option>
+              <option value="tanh">Tanh</option>
             </select>
           </label>
           <label class="control-row">
