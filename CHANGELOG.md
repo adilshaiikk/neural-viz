@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.3.0] - 2026-12-24
+
+### Added
+- Responsive mobile breakpoints (`@media (max-width: 768px)`) in `styles.css` for `.topbar`, `.topbar-actions`, `.workspace`, and `.inspector-panel`.
+- `@media (prefers-reduced-motion: reduce)` support in `styles.css` to minimize animations and transitions.
+
 ## [1.2.0] - 2026-12-24
 
 ### Fixed
