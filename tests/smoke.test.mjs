@@ -166,6 +166,12 @@ test('NeuralEngine edge cases: empty dataset, invalid architecture, and moons da
   assert.equal(NeuralEngine.computeAccuracy(net, []), 0);
   const emptyStep = NeuralEngine.trainStep(net, [], { learningRate: 0.5, epochs: 1 });
   assert.equal(emptyStep.epochsRun, 0);
+  const emptyGrads = NeuralEngine.computeGradients(net, []);
+  assert.equal(emptyGrads.loss, 0);
+  assert.equal(emptyGrads.accuracy, 0);
+  const emptyCheck = NeuralEngine.checkGradients(net, []);
+  assert.equal(emptyCheck.passed, false);
+  assert.equal(emptyCheck.paramCount, 0);
 
   const moons = NeuralEngine.getDataset('moons', 42);
   const moonsNet = NeuralEngine.createNetwork(moons.recommendedArch, { seed: 21, activation: 'tanh' });

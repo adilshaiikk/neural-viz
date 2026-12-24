@@ -187,7 +187,7 @@
   function computeGradients(net, dataset, activationFn = net.activation) {
     const numLayers = net.architecture.length;
     const outDim = net.architecture[numLayers - 1];
-    const nSamples = dataset.length;
+    const nSamples = dataset ? dataset.length : 0;
     const savedInputs = net.activations[0].slice();
 
     const dWeights = new Array(numLayers);
@@ -199,6 +199,15 @@
       const fanIn = net.architecture[l - 1];
       dBiases[l] = new Array(fanOut).fill(0);
       dWeights[l] = Array.from({ length: fanOut }, () => new Array(fanIn).fill(0));
+    }
+
+    if (nSamples === 0) {
+      return {
+        loss: 0,
+        accuracy: 0,
+        dWeights,
+        dBiases,
+      };
     }
 
     let totalSqErr = 0;
@@ -322,6 +331,14 @@
   }
 
   function checkGradients(net, dataset, activationFn = net.activation, eps = 1e-5) {
+    if (!dataset || !dataset.length) {
+      return {
+        maxRelError: 0,
+        maxAbsError: 0,
+        paramCount: 0,
+        passed: false,
+      };
+    }
     const analytical = computeGradients(net, dataset, activationFn);
     const numLayers = net.architecture.length;
     let maxRelError = 0;

@@ -396,6 +396,7 @@
       biasInput.type = 'number';
       biasInput.step = '0.05';
       biasInput.className = 'inspector-input';
+      biasInput.dataset.paramType = 'bias';
       biasInput.value = net.biases[node.layer][node.index].toFixed(3);
       biasInput.addEventListener('input', (e) => {
         const v = parseFloat(e.target.value);
@@ -405,6 +406,7 @@
         const bValEl = document.getElementById('inspector-bias-val');
         if (bValEl) bValEl.textContent = v.toFixed(4);
         runLiveForwardPass();
+        refreshDatasetMetricsIfCompatible();
       });
       biasRow.appendChild(biasLbl);
       biasRow.appendChild(biasInput);
@@ -419,6 +421,8 @@
         wInput.type = 'number';
         wInput.step = '0.05';
         wInput.className = 'inspector-input';
+        wInput.dataset.paramType = 'weight';
+        wInput.dataset.srcIndex = String(edge.src.index);
         wInput.value = net.weights[node.layer][node.index][edge.src.index].toFixed(3);
         wInput.addEventListener('input', (e) => {
           const v = parseFloat(e.target.value);
@@ -426,6 +430,7 @@
           net.weights[node.layer][node.index][edge.src.index] = v;
           edge.weight = v;
           runLiveForwardPass();
+          refreshDatasetMetricsIfCompatible();
         });
         wRow.appendChild(wLbl);
         wRow.appendChild(wInput);
@@ -433,6 +438,32 @@
       });
 
       inspectorContent.appendChild(editList);
+    }
+  }
+
+  function syncInspectorValuesInPlace() {
+    if (!selectedNode || !net) return;
+    if (inspectorBadge.textContent !== selectedNode.id) {
+      inspectorDirty = true;
+      return;
+    }
+    const actEl = document.getElementById('inspector-act-val');
+    if (actEl) actEl.textContent = selectedNode.activation.toFixed(4);
+    if (selectedNode.layer > 0) {
+      const bValEl = document.getElementById('inspector-bias-val');
+      if (bValEl) bValEl.textContent = selectedNode.bias.toFixed(4);
+      const inputs = inspectorContent.querySelectorAll('.inspector-input');
+      inputs.forEach((inp) => {
+        if (document.activeElement === inp) return;
+        if (inp.dataset.paramType === 'bias') {
+          inp.value = net.biases[selectedNode.layer][selectedNode.index].toFixed(3);
+        } else if (inp.dataset.paramType === 'weight') {
+          const srcIdx = Number(inp.dataset.srcIndex);
+          if (Number.isInteger(srcIdx)) {
+            inp.value = net.weights[selectedNode.layer][selectedNode.index][srcIdx].toFixed(3);
+          }
+        }
+      });
     }
   }
 
@@ -538,14 +569,21 @@
     tctx.stroke();
   }
 
+  function isArchitectureCompatibleWithDataset() {
+    return (
+      architecture[0] === currentDataset.inputDim &&
+      architecture[architecture.length - 1] === currentDataset.outputDim
+    );
+  }
+
   function ensureDatasetArchitecture() {
-    const inDim = currentDataset.inputDim;
-    const outDim = currentDataset.outputDim;
-    if (architecture[0] !== inDim || architecture[architecture.length - 1] !== outDim) {
+    if (!isArchitectureCompatibleWithDataset()) {
       const arch = currentDataset.recommendedArch.slice();
       presetSelect.value = arch.join(',');
       buildNetwork(arch, ++weightSeed);
+      return true;
     }
+    return false;
   }
 
   function updateTrainingMetrics(loss, accuracy) {
@@ -554,9 +592,28 @@
     if (trainAccEl) trainAccEl.textContent = Number.isFinite(accuracy) ? `${(accuracy * 100).toFixed(1)}%` : '—';
   }
 
+  function clearGradCheckReadout() {
+    if (gradCheckReadout) {
+      gradCheckReadout.textContent = '—';
+      gradCheckReadout.className = 'stat-value grad-value';
+    }
+  }
+
+  function refreshDatasetMetricsIfCompatible() {
+    if (!net) return;
+    if (isArchitectureCompatibleWithDataset()) {
+      const loss = Engine.computeLoss(net, currentDataset.samples, activationFn);
+      const acc = Engine.computeAccuracy(net, currentDataset.samples, activationFn);
+      updateTrainingMetrics(loss, acc);
+    } else {
+      updateTrainingMetrics(NaN, NaN);
+    }
+  }
+
   function performTrainingEpochs(epochsPerBatch) {
     ensureDatasetArchitecture();
-    const lr = Math.max(0.0001, parseFloat(lrInput?.value) || 0.6);
+    const parsedLr = parseFloat(lrInput?.value);
+    const lr = Number.isFinite(parsedLr) ? Math.max(0.0001, parsedLr) : 0.6;
     const res = Engine.trainStep(net, currentDataset.samples, {
       learningRate: lr,
       epochs: epochsPerBatch,
@@ -568,7 +625,7 @@
 
     syncVisualFromNet();
     runLiveForwardPass();
-    inspectorDirty = true;
+    syncInspectorValuesInPlace();
     heatmapDirty = true;
     updateTrainingMetrics(res.loss, res.accuracy);
     renderTrainingChart();
@@ -579,15 +636,24 @@
     epochCount = 0;
     trainHistory = [];
     if (trainStatusChip) trainStatusChip.textContent = 'Idle';
-    if (gradCheckReadout) {
-      gradCheckReadout.textContent = '—';
-      gradCheckReadout.className = 'stat-value grad-value';
+    clearGradCheckReadout();
+    const rebuilt = ensureDatasetArchitecture();
+    if (!rebuilt) {
+      buildNetwork(architecture, ++weightSeed);
     }
-    ensureDatasetArchitecture();
-    buildNetwork(architecture, ++weightSeed);
-    const loss = Engine.computeLoss(net, currentDataset.samples, activationFn);
-    const acc = Engine.computeAccuracy(net, currentDataset.samples, activationFn);
-    updateTrainingMetrics(loss, acc);
+    refreshDatasetMetricsIfCompatible();
+    renderTrainingChart();
+  }
+
+  function selectPresetArchitecture(arch) {
+    isTraining = false;
+    epochCount = 0;
+    trainHistory = [];
+    if (trainStatusChip) trainStatusChip.textContent = 'Idle';
+    clearGradCheckReadout();
+    presetSelect.value = arch.join(',');
+    buildNetwork(arch, ++weightSeed);
+    refreshDatasetMetricsIfCompatible();
     renderTrainingChart();
   }
 
@@ -746,24 +812,14 @@
     btnAuto.textContent = `Auto-Pulse: ${autoPulse ? 'ON' : 'OFF'}`;
   });
   btnRandomize.addEventListener('click', () => {
-    isTraining = false;
-    epochCount = 0;
-    trainHistory = [];
-    if (trainStatusChip) trainStatusChip.textContent = 'Idle';
-    buildNetwork(architecture, ++weightSeed);
-    renderTrainingChart();
+    selectPresetArchitecture(architecture);
   });
   if (btnRandomizeInputs) {
     btnRandomizeInputs.addEventListener('click', randomizeInputs);
   }
 
   presetSelect.addEventListener('change', (e) => {
-    isTraining = false;
-    epochCount = 0;
-    trainHistory = [];
-    if (trainStatusChip) trainStatusChip.textContent = 'Idle';
-    buildNetwork(e.target.value.split(',').map(Number), ++weightSeed);
-    renderTrainingChart();
+    selectPresetArchitecture(e.target.value.split(',').map(Number));
   });
 
   if (activationSelect) {
@@ -773,6 +829,10 @@
       runLiveForwardPass();
       heatmapDirty = true;
       if (selectedNode) inspectorDirty = true;
+      clearGradCheckReadout();
+      if (epochCount > 0 || isArchitectureCompatibleWithDataset()) {
+        refreshDatasetMetricsIfCompatible();
+      }
     });
   }
 
@@ -797,7 +857,8 @@
   if (btnTrainStart) {
     btnTrainStart.addEventListener('click', () => {
       ensureDatasetArchitecture();
-      const requested = Math.max(1, parseInt(epochsInput?.value, 10) || 400);
+      const parsedEpochs = parseInt(epochsInput?.value, 10);
+      const requested = Number.isFinite(parsedEpochs) ? Math.max(1, parsedEpochs) : 400;
       targetEpochs = epochCount >= requested ? epochCount + requested : requested;
       isTraining = true;
       if (trainStatusChip) trainStatusChip.textContent = 'Training';
@@ -841,50 +902,32 @@
     {
       name: 'Preset: XOR MLP (2-4-1)',
       hint: 'Architecture',
-      run: () => {
-        presetSelect.value = '2,4,1';
-        buildNetwork([2, 4, 1], ++weightSeed);
-      },
+      run: () => selectPresetArchitecture([2, 4, 1]),
     },
     {
       name: 'Preset: Compact (3-5-3)',
       hint: 'Architecture',
-      run: () => {
-        presetSelect.value = '3,5,3';
-        buildNetwork([3, 5, 3], ++weightSeed);
-      },
+      run: () => selectPresetArchitecture([3, 5, 3]),
     },
     {
       name: 'Preset: Deep (4-8-8-4)',
       hint: 'Architecture',
-      run: () => {
-        presetSelect.value = '4,8,8,4';
-        buildNetwork([4, 8, 8, 4], ++weightSeed);
-      },
+      run: () => selectPresetArchitecture([4, 8, 8, 4]),
     },
     {
       name: 'Preset: Classifier (4-6-4-2)',
       hint: 'Architecture',
-      run: () => {
-        presetSelect.value = '4,6,4,2';
-        buildNetwork([4, 6, 4, 2], ++weightSeed);
-      },
+      run: () => selectPresetArchitecture([4, 6, 4, 2]),
     },
     {
       name: 'Preset: Deep Classifier (4-8-8-6-3)',
       hint: 'Architecture',
-      run: () => {
-        presetSelect.value = '4,8,8,6,3';
-        buildNetwork([4, 8, 8, 6, 3], ++weightSeed);
-      },
+      run: () => selectPresetArchitecture([4, 8, 8, 6, 3]),
     },
     {
       name: 'Preset: Wide Encoder (6-10-12-8-4)',
       hint: 'Architecture',
-      run: () => {
-        presetSelect.value = '6,10,12,8,4';
-        buildNetwork([6, 10, 12, 8, 4], ++weightSeed);
-      },
+      run: () => selectPresetArchitecture([6, 10, 12, 8, 4]),
     },
   ];
 
