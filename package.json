@@ -1,0 +1,9 @@
+{
+  "name": "neural-viz",
+  "version": "1.0.0",
+  "description": "An interactive 60fps AI neural network visualization engine built on HTML5 Canvas with live forward-propagation signal pulses, node/layer inspection, and activation heatmap.",
+  "license": "MIT",
+  "scripts": {
+    "start": "python -m http.server 8091"
+  }
+}
