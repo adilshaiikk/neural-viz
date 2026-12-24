@@ -13,7 +13,7 @@
     <div class="brand">
       <span class="brand-dot"></span>
       <h1 class="kinetic-title" data-kinetic="NEURAL">NEURAL</h1>
-      <span class="badge">v2.4 // LIVE</span>
+      <span class="badge">v2.5 // LIVE</span>
       <span class="badge" id="sim-badge">Simulated Weights / Real Forward Pass</span>
     </div>
     <div class="topbar-actions">
@@ -35,7 +35,7 @@
         <div class="pill" id="fps-label">60 FPS</div>
       </div>
       <div class="stage-overlay-bottom">
-        <span>Click any node to inspect</span>
+        <span>Click any node to inspect &amp; edit</span>
         <span>•</span>
         <span>Press <kbd>Space</kbd> for pulse</span>
         <span>•</span>
@@ -50,20 +50,77 @@
           <span id="inspector-badge" class="chip">Ready</span>
         </div>
         <div id="inspector-content" class="inspector-body">
-          <p class="muted">Select a neuron on the canvas to inspect its activation, bias, and synaptic weights.</p>
+          <p class="muted">Select a neuron on the canvas to inspect or edit its bias and synaptic weights.</p>
         </div>
       </div>
 
       <div class="panel-section">
         <div class="panel-header">
           <h2>Activation Heatmap</h2>
-          <span class="chip">Live Matrix</span>
+          <span class="chip" id="heatmap-mode-chip">Sigmoid [0, 1]</span>
         </div>
-        <canvas id="heatmap-canvas" width="300" height="150"></canvas>
+        <canvas id="heatmap-canvas" width="300" height="140"></canvas>
         <div class="heatmap-legend">
-          <span>0.00</span>
-          <div class="legend-bar"></div>
-          <span>1.00</span>
+          <span id="heatmap-min">0.00</span>
+          <div id="heatmap-legend-bar" class="legend-bar"></div>
+          <span id="heatmap-max">1.00</span>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="panel-header">
+          <h2>Training &amp; Backprop (MSE)</h2>
+          <span class="chip" id="train-status-chip">Idle</span>
+        </div>
+        <div class="controls-grid">
+          <label class="control-row">
+            <span>Dataset</span>
+            <select id="dataset-select">
+              <option value="xor" selected>XOR Logic Gate (2-4-1)</option>
+              <option value="circle">2D Concentric Circle (2-6-2)</option>
+              <option value="moons">2D Two Moons (2-8-2)</option>
+            </select>
+          </label>
+          <div class="control-split">
+            <label class="control-row">
+              <span>Learning Rate</span>
+              <input id="lr-input" type="number" min="0.001" max="5" step="0.05" value="0.6" />
+            </label>
+            <label class="control-row">
+              <span>Target Epochs</span>
+              <input id="epochs-input" type="number" min="1" max="10000" step="50" value="400" />
+            </label>
+          </div>
+          <div class="btn-row-4">
+            <button id="btn-train-step" class="btn btn-sm">Step</button>
+            <button id="btn-train-start" class="btn btn-sm btn-primary">Train</button>
+            <button id="btn-train-pause" class="btn btn-sm">Pause</button>
+            <button id="btn-train-reset" class="btn btn-sm">Reset</button>
+          </div>
+          <div class="stat-grid">
+            <div class="stat-box">
+              <div class="stat-label">Epoch</div>
+              <div class="stat-value" id="train-epoch">0</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-label">MSE Loss</div>
+              <div class="stat-value" id="train-loss">—</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-label">Accuracy</div>
+              <div class="stat-value" id="train-acc">—</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-label">Grad Check</div>
+              <div class="stat-value grad-value" id="grad-check-readout">—</div>
+            </div>
+          </div>
+          <button id="btn-grad-check" class="btn btn-full">Verify Gradients (Numerical Check)</button>
+          <canvas id="training-chart" width="300" height="110"></canvas>
+          <div class="chart-legend">
+            <span class="legend-loss">● Loss (MSE)</span>
+            <span class="legend-acc">● Accuracy</span>
+          </div>
         </div>
       </div>
 
@@ -75,6 +132,9 @@
           <label class="control-row">
             <span>Architecture</span>
             <select id="preset-select">
+              <option value="2,4,1">XOR MLP (2-4-1)</option>
+              <option value="2,6,2">2D Circle MLP (2-6-2)</option>
+              <option value="2,8,2">2D Moons MLP (2-8-2)</option>
               <option value="4,8,8,6,3" selected>Deep Classifier (4-8-8-6-3)</option>
               <option value="3,5,3">Compact (3-5-3)</option>
               <option value="4,8,8,4">Deep (4-8-8-4)</option>
@@ -89,6 +149,7 @@
               <option value="sigmoid" selected>Sigmoid</option>
               <option value="relu">ReLU</option>
               <option value="tanh">Tanh</option>
+              <option value="softmax">Softmax</option>
             </select>
           </label>
           <label class="control-row">
@@ -105,6 +166,7 @@
           <span class="chip" id="output-preview">Out: —</span>
         </div>
         <div id="input-vector-controls" class="controls-grid"></div>
+        <button id="btn-randomize-inputs" class="btn btn-full btn-mt">Randomize Inputs</button>
       </div>
     </aside>
   </main>
@@ -113,13 +175,14 @@
     <div class="cmd-modal">
       <div class="cmd-input-wrap">
         <span class="cmd-icon">⌘</span>
-        <input id="cmd-input" type="text" placeholder="Type a command (e.g. pulse, heatmap, preset, reset)..." autocomplete="off" />
+        <input id="cmd-input" type="text" placeholder="Type a command (e.g. pulse, train, grad, preset, reset)..." autocomplete="off" />
         <kbd>ESC</kbd>
       </div>
       <ul id="cmd-list" class="cmd-list"></ul>
     </div>
   </div>
 
+  <script src="neural-engine.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

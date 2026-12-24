@@ -1,8 +1,15 @@
 (() => {
+  const Engine = window.NeuralEngine;
+  if (!Engine) {
+    throw new Error('NeuralEngine must be loaded before app.js');
+  }
+
   const canvas = document.getElementById('neural-canvas');
   const ctx = canvas.getContext('2d');
   const heatmapCanvas = document.getElementById('heatmap-canvas');
   const hctx = heatmapCanvas.getContext('2d');
+  const trainingChart = document.getElementById('training-chart');
+  const tctx = trainingChart ? trainingChart.getContext('2d') : null;
   const spotlight = document.getElementById('spotlight');
 
   const inspectorContent = document.getElementById('inspector-content');
@@ -17,29 +24,73 @@
   const btnPause = document.getElementById('btn-pause');
   const btnAuto = document.getElementById('btn-auto');
   const btnRandomize = document.getElementById('btn-randomize');
+  const btnRandomizeInputs = document.getElementById('btn-randomize-inputs');
   const btnCmd = document.getElementById('btn-cmd');
+
+  const heatmapModeChip = document.getElementById('heatmap-mode-chip');
+  const heatmapMinEl = document.getElementById('heatmap-min');
+  const heatmapMaxEl = document.getElementById('heatmap-max');
+  const heatmapLegendBar = document.getElementById('heatmap-legend-bar');
+
+  // Training controls
+  const datasetSelect = document.getElementById('dataset-select');
+  const lrInput = document.getElementById('lr-input');
+  const epochsInput = document.getElementById('epochs-input');
+  const btnTrainStep = document.getElementById('btn-train-step');
+  const btnTrainStart = document.getElementById('btn-train-start');
+  const btnTrainPause = document.getElementById('btn-train-pause');
+  const btnTrainReset = document.getElementById('btn-train-reset');
+  const btnGradCheck = document.getElementById('btn-grad-check');
+  const trainStatusChip = document.getElementById('train-status-chip');
+  const trainEpochEl = document.getElementById('train-epoch');
+  const trainLossEl = document.getElementById('train-loss');
+  const trainAccEl = document.getElementById('train-acc');
+  const gradCheckReadout = document.getElementById('grad-check-readout');
 
   const cmdBackdrop = document.getElementById('cmd-backdrop');
   const cmdInput = document.getElementById('cmd-input');
   const cmdList = document.getElementById('cmd-list');
 
   let architecture = [4, 8, 8, 6, 3];
+  let activationFn = 'sigmoid';
+  let weightSeed = 101;
+  let inputSeed = 500;
+  let net = null;
   let layers = [];
   let edges = [];
   let pulses = [];
   let selectedNode = null;
   let hoveredNode = null;
-  let activationFn = 'sigmoid';
+
+  let autoPulse = true;
+  let isPaused = false;
+  let pulseSpeed = 1.2;
+  let lastAutoPulse = 0;
+
+  let inspectorDirty = true;
+  let heatmapDirty = true;
+
+  // Training state
+  let currentDataset = Engine.getDataset('xor', 42);
+  let isTraining = false;
+  let epochCount = 0;
+  let targetEpochs = 400;
+  let trainHistory = [];
 
   function applyActivation(z, fn = activationFn) {
     if (fn === 'relu') return Math.max(0, z);
     if (fn === 'tanh') return Math.tanh(z);
     return 1 / (1 + Math.exp(-z));
   }
-  let autoPulse = true;
-  let isPaused = false;
-  let pulseSpeed = 1.2;
-  let lastAutoPulse = 0;
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
 
   // Kinetic typography setup
   document.querySelectorAll('[data-kinetic]').forEach((el) => {
@@ -69,9 +120,27 @@
     layoutNetwork(rect.width, rect.height);
   }
 
-  function buildNetwork(arch) {
-    architecture = arch;
-    layers = arch.map((count, layerIdx) => {
+  function syncVisualFromNet() {
+    if (!net) return;
+    for (let l = 0; l < layers.length; l++) {
+      for (let i = 0; i < layers[l].length; i++) {
+        layers[l][i].activation = net.activations[l][i];
+        layers[l][i].bias = l === 0 ? 0 : net.biases[l][i];
+      }
+    }
+    for (const edge of edges) {
+      edge.weight = net.weights[edge.dst.layer][edge.dst.index][edge.src.index];
+    }
+  }
+
+  function buildNetwork(arch, seedOverride = weightSeed) {
+    architecture = arch.slice();
+    net = Engine.createNetwork(architecture, {
+      seed: seedOverride,
+      activation: activationFn,
+    });
+
+    layers = architecture.map((count, layerIdx) => {
       const nodes = [];
       for (let i = 0; i < count; i++) {
         nodes.push({
@@ -80,8 +149,8 @@
           index: i,
           x: 0,
           y: 0,
-          activation: Math.random(),
-          bias: +(Math.random() * 2 - 1).toFixed(3),
+          activation: net.activations[layerIdx][i],
+          bias: layerIdx === 0 ? 0 : net.biases[layerIdx][i],
           glow: 0,
         });
       }
@@ -95,7 +164,7 @@
           edges.push({
             src,
             dst,
-            weight: +(Math.random() * 2 - 1).toFixed(3),
+            weight: net.weights[l + 1][dst.index][src.index],
           });
         }
       }
@@ -103,8 +172,9 @@
 
     selectedNode = null;
     pulses = [];
-    updateInspector(null);
-    archLabel.textContent = `Architecture: ${arch.join(' → ')}`;
+    inspectorDirty = true;
+    heatmapDirty = true;
+    archLabel.textContent = `Architecture: ${architecture.join(' → ')}`;
     const rect = canvas.parentElement.getBoundingClientRect();
     layoutNetwork(rect.width, rect.height);
     renderInputVectorControls();
@@ -112,21 +182,38 @@
   }
 
   function runLiveForwardPass() {
-    if (!layers.length) return;
-    for (let l = 1; l < layers.length; l++) {
-      for (const dst of layers[l]) {
-        const incoming = edges.filter((e) => e.dst === dst);
-        const z = incoming.reduce((sum, e) => sum + e.src.activation * e.weight, dst.bias);
-        dst.activation = +applyActivation(z).toFixed(3);
-      }
-    }
+    if (!net || !layers.length) return;
+    Engine.forward(net, net.activations[0], activationFn);
+    syncVisualFromNet();
+
     const outPreview = document.getElementById('output-preview');
     if (outPreview && layers.length) {
       const vals = layers[layers.length - 1].map((n) => n.activation.toFixed(2)).join(', ');
       outPreview.textContent = `Out: [${vals}]`;
     }
-    renderHeatmap();
-    if (selectedNode) updateInspector(selectedNode);
+
+    heatmapDirty = true;
+    if (selectedNode) {
+      const actEl = document.getElementById('inspector-act-val');
+      if (actEl) {
+        actEl.textContent = selectedNode.activation.toFixed(4);
+      } else {
+        inspectorDirty = true;
+      }
+    }
+  }
+
+  function randomizeInputs() {
+    if (!net || !layers.length) return;
+    const rng = Engine.createRng(++inputSeed);
+    for (let i = 0; i < net.architecture[0]; i++) {
+      const v = +(0.1 + rng() * 0.85).toFixed(2);
+      net.activations[0][i] = v;
+      layers[0][i].glow = 1;
+    }
+    renderInputVectorControls();
+    runLiveForwardPass();
+    inspectorDirty = true;
   }
 
   function renderInputVectorControls() {
@@ -140,21 +227,22 @@
       label.textContent = `x${idx} `;
       const valSpan = document.createElement('span');
       valSpan.className = 'muted';
-      valSpan.textContent = node.activation.toFixed(2);
+      valSpan.textContent = net.activations[0][idx].toFixed(2);
       label.appendChild(valSpan);
 
       const input = document.createElement('input');
       input.type = 'number';
       input.step = '0.05';
-      input.min = '-2';
-      input.max = '2';
-      input.value = node.activation.toFixed(2);
+      input.min = '-5';
+      input.max = '5';
+      input.value = net.activations[0][idx].toFixed(2);
       input.addEventListener('input', (e) => {
         const v = parseFloat(e.target.value);
         if (!Number.isFinite(v)) return;
-        node.activation = +v.toFixed(3);
+        net.activations[0][idx] = v;
+        node.activation = v;
         node.glow = 1;
-        valSpan.textContent = node.activation.toFixed(2);
+        valSpan.textContent = v.toFixed(2);
         runLiveForwardPass();
       });
 
@@ -180,17 +268,18 @@
     });
   }
 
+  // Decoupled visual pulse animation: preserves input vectors & runs exact forward pass
   function triggerForwardPass() {
     if (!layers.length) return;
+    runLiveForwardPass();
     layers[0].forEach((n) => {
-      n.activation = +(0.25 + Math.random() * 0.75).toFixed(3);
       n.glow = 1;
     });
 
     for (let l = 0; l < layers.length - 1; l++) {
       const layerEdges = edges.filter((e) => e.src.layer === l);
       layerEdges.forEach((edge) => {
-        if (Math.random() < 0.7) {
+        if (Math.random() < 0.75) {
           pulses.push({
             edge,
             progress: 0,
@@ -201,40 +290,150 @@
     }
   }
 
+  function getMaxReluActivation() {
+    let maxVal = 1;
+    for (const layer of layers) {
+      for (const node of layer) {
+        if (node.activation > maxVal) maxVal = node.activation;
+      }
+    }
+    return maxVal;
+  }
+
+  function getActivationColors(val, fn, maxRelu) {
+    if (fn === 'tanh') {
+      const t = Math.max(-1, Math.min(1, val));
+      const mag = Math.abs(t);
+      if (t >= 0) {
+        const r = Math.round(30 + (56 - 30) * mag);
+        const g = Math.round(41 + (189 - 41) * mag);
+        const b = Math.round(59 + (248 - 59) * mag);
+        return {
+          nodeFill: `rgb(${r}, ${g}, ${b})`,
+          heatFill: `rgb(${r}, ${g}, ${b})`,
+        };
+      }
+      const r = Math.round(30 + (168 - 30) * mag);
+      const g = Math.round(41 + (85 - 41) * mag);
+      const b = Math.round(59 + (247 - 59) * mag);
+      return {
+        nodeFill: `rgb(${r}, ${g}, ${b})`,
+        heatFill: `rgb(${r}, ${g}, ${b})`,
+      };
+    }
+
+    const v = fn === 'relu'
+      ? Math.max(0, Math.min(1, val / Math.max(1, maxRelu)))
+      : Math.max(0, Math.min(1, val));
+    const intensity = 0.22 + v * 0.78;
+    const hue = 200 + v * 100;
+    const light = 16 + v * 48;
+    return {
+      nodeFill: `rgba(56, 189, 248, ${intensity.toFixed(3)})`,
+      heatFill: `hsl(${hue.toFixed(1)}, 88%, ${light.toFixed(1)}%)`,
+    };
+  }
+
   function updateInspector(node) {
     if (!node) {
       inspectorBadge.textContent = 'Ready';
       inspectorContent.innerHTML =
-        '<p class="muted">Select a neuron on the canvas to inspect its activation, bias, and synaptic weights.</p>';
+        '<p class="muted">Select a neuron on the canvas to inspect or edit its bias and synaptic weights.</p>';
       return;
     }
 
     const layerNames = ['Input', ...Array(Math.max(0, layers.length - 2)).fill('Hidden'), 'Output'];
-    const incoming = edges.filter((e) => e.dst === node).length;
-    const outgoing = edges.filter((e) => e.src === node).length;
+    const incomingEdges = edges.filter((e) => e.dst === node);
+    const outgoingCount = edges.filter((e) => e.src === node).length;
 
     inspectorBadge.textContent = node.id;
-    inspectorContent.innerHTML = `
-      <div><strong>Layer:</strong> ${layerNames[node.layer] || 'Hidden'} (L${node.layer})</div>
-      <div class="stat-grid">
-        <div class="stat-box">
-          <div class="stat-label">Activation</div>
-          <div class="stat-value">${node.activation.toFixed(3)}</div>
-        </div>
-        <div class="stat-box">
-          <div class="stat-label">Bias</div>
-          <div class="stat-value">${node.bias.toFixed(3)}</div>
-        </div>
-        <div class="stat-box">
-          <div class="stat-label">Incoming</div>
-          <div class="stat-value">${incoming}</div>
-        </div>
-        <div class="stat-box">
-          <div class="stat-label">Outgoing</div>
-          <div class="stat-value">${outgoing}</div>
-        </div>
-      </div>
-    `;
+    inspectorContent.innerHTML = '';
+
+    const headerDiv = document.createElement('div');
+    const strong = document.createElement('strong');
+    strong.textContent = 'Layer: ';
+    headerDiv.appendChild(strong);
+    headerDiv.appendChild(
+      document.createTextNode(`${layerNames[node.layer] || 'Hidden'} (L${node.layer})`)
+    );
+    inspectorContent.appendChild(headerDiv);
+
+    const grid = document.createElement('div');
+    grid.className = 'stat-grid';
+
+    const stats = [
+      { label: 'Activation', value: node.activation.toFixed(4), id: 'inspector-act-val' },
+      { label: 'Bias', value: node.layer === 0 ? '—' : node.bias.toFixed(4), id: 'inspector-bias-val' },
+      { label: 'Incoming', value: String(incomingEdges.length) },
+      { label: 'Outgoing', value: String(outgoingCount) },
+    ];
+
+    stats.forEach((st) => {
+      const box = document.createElement('div');
+      box.className = 'stat-box';
+      const lbl = document.createElement('div');
+      lbl.className = 'stat-label';
+      lbl.textContent = st.label;
+      const val = document.createElement('div');
+      val.className = 'stat-value';
+      if (st.id) val.id = st.id;
+      val.textContent = st.value;
+      box.appendChild(lbl);
+      box.appendChild(val);
+      grid.appendChild(box);
+    });
+    inspectorContent.appendChild(grid);
+
+    if (node.layer > 0) {
+      const editList = document.createElement('div');
+      editList.className = 'inspector-edit-list';
+
+      const biasRow = document.createElement('label');
+      biasRow.className = 'inspector-edit-row';
+      const biasLbl = document.createElement('span');
+      biasLbl.textContent = `Bias b[${node.layer}][${node.index}]`;
+      const biasInput = document.createElement('input');
+      biasInput.type = 'number';
+      biasInput.step = '0.05';
+      biasInput.className = 'inspector-input';
+      biasInput.value = net.biases[node.layer][node.index].toFixed(3);
+      biasInput.addEventListener('input', (e) => {
+        const v = parseFloat(e.target.value);
+        if (!Number.isFinite(v)) return;
+        net.biases[node.layer][node.index] = v;
+        node.bias = v;
+        const bValEl = document.getElementById('inspector-bias-val');
+        if (bValEl) bValEl.textContent = v.toFixed(4);
+        runLiveForwardPass();
+      });
+      biasRow.appendChild(biasLbl);
+      biasRow.appendChild(biasInput);
+      editList.appendChild(biasRow);
+
+      incomingEdges.forEach((edge) => {
+        const wRow = document.createElement('label');
+        wRow.className = 'inspector-edit-row';
+        const wLbl = document.createElement('span');
+        wLbl.textContent = `w(${edge.src.id} → ${node.id})`;
+        const wInput = document.createElement('input');
+        wInput.type = 'number';
+        wInput.step = '0.05';
+        wInput.className = 'inspector-input';
+        wInput.value = net.weights[node.layer][node.index][edge.src.index].toFixed(3);
+        wInput.addEventListener('input', (e) => {
+          const v = parseFloat(e.target.value);
+          if (!Number.isFinite(v)) return;
+          net.weights[node.layer][node.index][edge.src.index] = v;
+          edge.weight = v;
+          runLiveForwardPass();
+        });
+        wRow.appendChild(wLbl);
+        wRow.appendChild(wInput);
+        editList.appendChild(wRow);
+      });
+
+      inspectorContent.appendChild(editList);
+    }
   }
 
   function renderHeatmap() {
@@ -246,16 +445,160 @@
     const maxRows = Math.max(...layers.map((l) => l.length));
     const cellW = w / cols;
     const cellH = h / maxRows;
+    const maxRelu = activationFn === 'relu' ? getMaxReluActivation() : 1;
+
+    if (heatmapModeChip && heatmapMinEl && heatmapMaxEl && heatmapLegendBar) {
+      if (activationFn === 'tanh') {
+        heatmapModeChip.textContent = 'Tanh [-1, 1]';
+        heatmapMinEl.textContent = '-1.00';
+        heatmapMaxEl.textContent = '1.00';
+        heatmapLegendBar.classList.add('diverging');
+      } else if (activationFn === 'relu') {
+        heatmapModeChip.textContent = `ReLU [0, ${maxRelu.toFixed(2)}]`;
+        heatmapMinEl.textContent = '0.00';
+        heatmapMaxEl.textContent = maxRelu.toFixed(2);
+        heatmapLegendBar.classList.remove('diverging');
+      } else if (activationFn === 'softmax') {
+        heatmapModeChip.textContent = 'Softmax [0, 1]';
+        heatmapMinEl.textContent = '0.00';
+        heatmapMaxEl.textContent = '1.00';
+        heatmapLegendBar.classList.remove('diverging');
+      } else {
+        heatmapModeChip.textContent = 'Sigmoid [0, 1]';
+        heatmapMinEl.textContent = '0.00';
+        heatmapMaxEl.textContent = '1.00';
+        heatmapLegendBar.classList.remove('diverging');
+      }
+    }
 
     layers.forEach((layer, c) => {
       layer.forEach((node, r) => {
-        const v = Math.max(0, Math.min(1, node.activation));
-        const hue = 200 + v * 100;
-        const light = 16 + v * 48;
-        hctx.fillStyle = `hsl(${hue}, 88%, ${light}%)`;
+        const colors = getActivationColors(node.activation, activationFn, maxRelu);
+        hctx.fillStyle = colors.heatFill;
         hctx.fillRect(c * cellW + 2, r * cellH + 2, cellW - 4, cellH - 4);
       });
     });
+  }
+
+  function renderTrainingChart() {
+    if (!tctx || !trainingChart) return;
+    const w = trainingChart.width;
+    const h = trainingChart.height;
+    tctx.clearRect(0, 0, w, h);
+
+    // Subtle grid
+    tctx.strokeStyle = 'rgba(120, 160, 255, 0.12)';
+    tctx.lineWidth = 1;
+    for (let i = 1; i < 4; i++) {
+      const y = (h / 4) * i;
+      tctx.beginPath();
+      tctx.moveTo(0, y);
+      tctx.lineTo(w, y);
+      tctx.stroke();
+    }
+
+    if (trainHistory.length < 2) {
+      tctx.fillStyle = '#8b9bb4';
+      tctx.font = '11px ui-monospace, monospace';
+      tctx.fillText('Run Step or Train to plot MSE Loss & Accuracy', 12, h / 2 + 4);
+      return;
+    }
+
+    let maxLoss = 0.25;
+    for (const pt of trainHistory) {
+      if (pt.loss > maxLoss) maxLoss = pt.loss;
+    }
+
+    const pad = 8;
+    const plotW = w - pad * 2;
+    const plotH = h - pad * 2;
+
+    // Loss curve (blue/cyan)
+    tctx.strokeStyle = '#38bdf8';
+    tctx.lineWidth = 1.8;
+    tctx.beginPath();
+    trainHistory.forEach((pt, idx) => {
+      const x = pad + (idx / (trainHistory.length - 1)) * plotW;
+      const y = pad + plotH - Math.min(1, pt.loss / maxLoss) * plotH;
+      if (idx === 0) tctx.moveTo(x, y);
+      else tctx.lineTo(x, y);
+    });
+    tctx.stroke();
+
+    // Accuracy curve (emerald)
+    tctx.strokeStyle = '#34d399';
+    tctx.lineWidth = 1.8;
+    tctx.beginPath();
+    trainHistory.forEach((pt, idx) => {
+      const x = pad + (idx / (trainHistory.length - 1)) * plotW;
+      const y = pad + plotH - pt.accuracy * plotH;
+      if (idx === 0) tctx.moveTo(x, y);
+      else tctx.lineTo(x, y);
+    });
+    tctx.stroke();
+  }
+
+  function ensureDatasetArchitecture() {
+    const inDim = currentDataset.inputDim;
+    const outDim = currentDataset.outputDim;
+    if (architecture[0] !== inDim || architecture[architecture.length - 1] !== outDim) {
+      const arch = currentDataset.recommendedArch.slice();
+      presetSelect.value = arch.join(',');
+      buildNetwork(arch, ++weightSeed);
+    }
+  }
+
+  function updateTrainingMetrics(loss, accuracy) {
+    if (trainEpochEl) trainEpochEl.textContent = String(epochCount);
+    if (trainLossEl) trainLossEl.textContent = Number.isFinite(loss) ? loss.toFixed(4) : '—';
+    if (trainAccEl) trainAccEl.textContent = Number.isFinite(accuracy) ? `${(accuracy * 100).toFixed(1)}%` : '—';
+  }
+
+  function performTrainingEpochs(epochsPerBatch) {
+    ensureDatasetArchitecture();
+    const lr = Math.max(0.0001, parseFloat(lrInput?.value) || 0.6);
+    const res = Engine.trainStep(net, currentDataset.samples, {
+      learningRate: lr,
+      epochs: epochsPerBatch,
+      activation: activationFn,
+    });
+    epochCount += res.epochsRun;
+    trainHistory.push({ epoch: epochCount, loss: res.loss, accuracy: res.accuracy });
+    if (trainHistory.length > 300) trainHistory.shift();
+
+    syncVisualFromNet();
+    runLiveForwardPass();
+    inspectorDirty = true;
+    heatmapDirty = true;
+    updateTrainingMetrics(res.loss, res.accuracy);
+    renderTrainingChart();
+  }
+
+  function resetTraining() {
+    isTraining = false;
+    epochCount = 0;
+    trainHistory = [];
+    if (trainStatusChip) trainStatusChip.textContent = 'Idle';
+    if (gradCheckReadout) {
+      gradCheckReadout.textContent = '—';
+      gradCheckReadout.className = 'stat-value grad-value';
+    }
+    ensureDatasetArchitecture();
+    buildNetwork(architecture, ++weightSeed);
+    const loss = Engine.computeLoss(net, currentDataset.samples, activationFn);
+    const acc = Engine.computeAccuracy(net, currentDataset.samples, activationFn);
+    updateTrainingMetrics(loss, acc);
+    renderTrainingChart();
+  }
+
+  function runGradientVerification() {
+    ensureDatasetArchitecture();
+    const check = Engine.checkGradients(net, currentDataset.samples, activationFn, 1e-5);
+    if (gradCheckReadout) {
+      const label = `${check.maxRelError.toExponential(2)} (${check.passed ? 'PASS' : 'FAIL'})`;
+      gradCheckReadout.textContent = label;
+      gradCheckReadout.className = `stat-value grad-value ${check.passed ? 'grad-pass' : 'grad-fail'}`;
+    }
   }
 
   let frameCount = 0;
@@ -274,6 +617,17 @@
       lastFpsTime = now;
     }
 
+    if (isTraining) {
+      const remaining = targetEpochs - epochCount;
+      if (remaining > 0) {
+        const batch = Math.min(remaining, currentDataset.samples.length > 10 ? 2 : 5);
+        performTrainingEpochs(batch);
+      } else {
+        isTraining = false;
+        if (trainStatusChip) trainStatusChip.textContent = 'Done';
+      }
+    }
+
     if (!isPaused && autoPulse && now - lastAutoPulse > 1800 / pulseSpeed) {
       triggerForwardPass();
       lastAutoPulse = now;
@@ -286,7 +640,7 @@
     for (const edge of edges) {
       const isHighlighted =
         selectedNode && (edge.src === selectedNode || edge.dst === selectedNode);
-      const alpha = isHighlighted ? 0.55 : 0.14;
+      const alpha = isHighlighted ? 0.55 : 0.16;
       ctx.strokeStyle =
         edge.weight >= 0
           ? `rgba(56, 189, 248, ${alpha})`
@@ -298,7 +652,7 @@
       ctx.stroke();
     }
 
-    // Update & draw pulses
+    // Update & draw visual-only pulses (never mutate neuron activations!)
     for (let i = pulses.length - 1; i >= 0; i--) {
       const p = pulses[i];
       if (!isPaused) {
@@ -308,9 +662,6 @@
         }
         p.progress += dt * 1.4 * pulseSpeed;
         if (p.progress >= 1) {
-          p.edge.dst.activation = +applyActivation(
-            p.edge.src.activation * p.edge.weight + p.edge.dst.bias
-          ).toFixed(3);
           p.edge.dst.glow = 1;
           pulses.splice(i, 1);
           continue;
@@ -331,6 +682,7 @@
     }
 
     // Draw nodes
+    const maxRelu = activationFn === 'relu' ? getMaxReluActivation() : 1;
     for (const layer of layers) {
       for (const node of layer) {
         node.glow = Math.max(0, node.glow - dt * 1.8);
@@ -338,8 +690,8 @@
 
         ctx.beginPath();
         ctx.arc(node.x, node.y, radius, 0, Math.PI * 2);
-        const intensity = 0.25 + node.activation * 0.75;
-        ctx.fillStyle = `rgba(56, 189, 248, ${intensity})`;
+        const colors = getActivationColors(node.activation, activationFn, maxRelu);
+        ctx.fillStyle = colors.nodeFill;
         ctx.fill();
 
         ctx.lineWidth = node === selectedNode ? 2.5 : 1.4;
@@ -349,8 +701,15 @@
       }
     }
 
-    if (selectedNode) updateInspector(selectedNode);
-    renderHeatmap();
+    if (inspectorDirty) {
+      updateInspector(selectedNode);
+      inspectorDirty = false;
+    }
+    if (heatmapDirty) {
+      renderHeatmap();
+      heatmapDirty = false;
+    }
+
     requestAnimationFrame(animate);
   }
 
@@ -374,7 +733,7 @@
   canvas.addEventListener('click', (e) => {
     const rect = canvas.getBoundingClientRect();
     selectedNode = findNodeAt(e.clientX - rect.left, e.clientY - rect.top);
-    updateInspector(selectedNode);
+    inspectorDirty = true;
   });
 
   btnPulse.addEventListener('click', triggerForwardPass);
@@ -386,23 +745,84 @@
     autoPulse = !autoPulse;
     btnAuto.textContent = `Auto-Pulse: ${autoPulse ? 'ON' : 'OFF'}`;
   });
-  btnRandomize.addEventListener('click', () => buildNetwork(architecture));
-  presetSelect.addEventListener('change', (e) => {
-    buildNetwork(e.target.value.split(',').map(Number));
+  btnRandomize.addEventListener('click', () => {
+    isTraining = false;
+    epochCount = 0;
+    trainHistory = [];
+    if (trainStatusChip) trainStatusChip.textContent = 'Idle';
+    buildNetwork(architecture, ++weightSeed);
+    renderTrainingChart();
   });
+  if (btnRandomizeInputs) {
+    btnRandomizeInputs.addEventListener('click', randomizeInputs);
+  }
+
+  presetSelect.addEventListener('change', (e) => {
+    isTraining = false;
+    epochCount = 0;
+    trainHistory = [];
+    if (trainStatusChip) trainStatusChip.textContent = 'Idle';
+    buildNetwork(e.target.value.split(',').map(Number), ++weightSeed);
+    renderTrainingChart();
+  });
+
   if (activationSelect) {
     activationSelect.addEventListener('change', (e) => {
       activationFn = e.target.value;
+      if (net) net.activation = activationFn;
+      runLiveForwardPass();
+      heatmapDirty = true;
+      if (selectedNode) inspectorDirty = true;
     });
   }
+
   speedSlider.addEventListener('input', (e) => {
     pulseSpeed = parseFloat(e.target.value);
     if (speedValue) speedValue.textContent = `${pulseSpeed.toFixed(1)}x`;
   });
 
+  if (datasetSelect) {
+    datasetSelect.addEventListener('change', (e) => {
+      currentDataset = Engine.getDataset(e.target.value, 42);
+      resetTraining();
+    });
+  }
+  if (btnTrainStep) {
+    btnTrainStep.addEventListener('click', () => {
+      isTraining = false;
+      if (trainStatusChip) trainStatusChip.textContent = 'Stepped';
+      performTrainingEpochs(1);
+    });
+  }
+  if (btnTrainStart) {
+    btnTrainStart.addEventListener('click', () => {
+      ensureDatasetArchitecture();
+      const requested = Math.max(1, parseInt(epochsInput?.value, 10) || 400);
+      targetEpochs = epochCount >= requested ? epochCount + requested : requested;
+      isTraining = true;
+      if (trainStatusChip) trainStatusChip.textContent = 'Training';
+    });
+  }
+  if (btnTrainPause) {
+    btnTrainPause.addEventListener('click', () => {
+      isTraining = false;
+      if (trainStatusChip) trainStatusChip.textContent = 'Paused';
+    });
+  }
+  if (btnTrainReset) {
+    btnTrainReset.addEventListener('click', resetTraining);
+  }
+  if (btnGradCheck) {
+    btnGradCheck.addEventListener('click', runGradientVerification);
+  }
+
   // Command Palette
   const commands = [
     { name: 'Trigger Forward Pass', hint: 'Space', run: triggerForwardPass },
+    { name: 'Randomize Input Vector', hint: 'Inputs', run: randomizeInputs },
+    { name: 'Train 1 Epoch (Backprop Step)', hint: 'Training', run: () => btnTrainStep?.click() },
+    { name: 'Start / Resume Training', hint: 'Training', run: () => btnTrainStart?.click() },
+    { name: 'Verify Gradients (Numerical)', hint: 'Grad Check', run: runGradientVerification },
     {
       name: 'Pause / Resume Propagation',
       hint: 'Playback',
@@ -416,14 +836,22 @@
     {
       name: 'Randomize Synaptic Weights',
       hint: 'Reset',
-      run: () => buildNetwork(architecture),
+      run: () => btnRandomize.click(),
+    },
+    {
+      name: 'Preset: XOR MLP (2-4-1)',
+      hint: 'Architecture',
+      run: () => {
+        presetSelect.value = '2,4,1';
+        buildNetwork([2, 4, 1], ++weightSeed);
+      },
     },
     {
       name: 'Preset: Compact (3-5-3)',
       hint: 'Architecture',
       run: () => {
         presetSelect.value = '3,5,3';
-        buildNetwork([3, 5, 3]);
+        buildNetwork([3, 5, 3], ++weightSeed);
       },
     },
     {
@@ -431,7 +859,7 @@
       hint: 'Architecture',
       run: () => {
         presetSelect.value = '4,8,8,4';
-        buildNetwork([4, 8, 8, 4]);
+        buildNetwork([4, 8, 8, 4], ++weightSeed);
       },
     },
     {
@@ -439,7 +867,7 @@
       hint: 'Architecture',
       run: () => {
         presetSelect.value = '4,6,4,2';
-        buildNetwork([4, 6, 4, 2]);
+        buildNetwork([4, 6, 4, 2], ++weightSeed);
       },
     },
     {
@@ -447,7 +875,7 @@
       hint: 'Architecture',
       run: () => {
         presetSelect.value = '4,8,8,6,3';
-        buildNetwork([4, 8, 8, 6, 3]);
+        buildNetwork([4, 8, 8, 6, 3], ++weightSeed);
       },
     },
     {
@@ -455,7 +883,7 @@
       hint: 'Architecture',
       run: () => {
         presetSelect.value = '6,10,12,8,4';
-        buildNetwork([6, 10, 12, 8, 4]);
+        buildNetwork([6, 10, 12, 8, 4], ++weightSeed);
       },
     },
   ];
@@ -484,7 +912,13 @@
     filtered.forEach((cmd, idx) => {
       const li = document.createElement('li');
       li.className = `cmd-item ${idx === cmdSelectedIndex ? 'active' : ''}`;
-      li.innerHTML = `<span>${cmd.name}</span><span class="cmd-hint">${cmd.hint}</span>`;
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = cmd.name;
+      const hintSpan = document.createElement('span');
+      hintSpan.className = 'cmd-hint';
+      hintSpan.textContent = cmd.hint;
+      li.appendChild(nameSpan);
+      li.appendChild(hintSpan);
       li.addEventListener('click', () => {
         cmd.run();
         closeCmd();
@@ -539,7 +973,8 @@
   });
 
   window.addEventListener('resize', resizeCanvas);
-  buildNetwork(architecture);
+  buildNetwork(architecture, weightSeed);
   resizeCanvas();
+  renderTrainingChart();
   requestAnimationFrame(animate);
 })();

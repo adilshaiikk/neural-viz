@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.4.0] - 2026-12-24
+
+### Added
+- Extracted pure mathematical `NeuralEngine` (`neural-engine.js`) with seeded PRNG (`mulberry32`), exact `z = W·a + b` forward propagation, and support for `sigmoid`, `relu`, `tanh`, and `softmax`.
+- Added real Backpropagation & Gradient Descent (`MSE` loss), numerical gradient verification (`(L(θ+ε)-L(θ-ε))/(2ε)` max relative error readout), `XOR` / `2D Concentric Circle` / `2D Two Moons` datasets, training controls (`Step`, `Train`, `Pause`, `Reset`), and live Loss & Accuracy chart.
+- Added editable bias and incoming weight inputs directly inside the Node & Layer Inspector.
+- Added separate `Randomize Inputs` button so user-edited input vectors are preserved during forward passes.
+- Added unit tests for seeded PRNG, exact forward propagation, numerical gradient checks across all activations, and XOR/2D training convergence.
+
+### Fixed
+- Decoupled animation pulses from neuron math so arriving pulses only animate glow without overwriting activations.
+- Recomputes forward pass immediately when changing `#activation-select`.
+- Fixed `Tanh [-1, 1]` diverging and `ReLU [0, max]` dynamic scaling on both node fills and the activation heatmap + legend.
+- Dirty-flagged `updateInspector()` and `renderHeatmap()` instead of rebuilding DOM/canvas 60 times per second.
+- Escaped/sanitized command palette rendering (`textContent` + `escapeHtml`) in `renderCommands()`.
+
 ## [1.3.0] - 2026-12-24
 
 ### Added
