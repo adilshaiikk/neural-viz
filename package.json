@@ -4,6 +4,7 @@
   "description": "An interactive 60fps AI neural network visualization engine built on HTML5 Canvas with live forward-propagation signal pulses, node/layer inspection, and activation heatmap.",
   "license": "MIT",
   "scripts": {
-    "start": "python -m http.server 8091"
+    "start": "python -m http.server 8091",
+    "test": "node --check neural-engine.js && node --check app.js && node --test tests/smoke.test.mjs"
   }
 }
