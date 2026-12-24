@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0] - 2026-12-24
+
+### Fixed
+- Command Palette (`#cmd-input`) now supports `ArrowUp`, `ArrowDown`, and `Enter` keyboard navigation and selection.
+- `buildNetwork` now clears stale `pulses` and resets the Node & Layer Inspector (`updateInspector(null)`) when switching architectures or randomizing weights.
+- `Space` shortcut for triggering a forward pass now ignores events when an `INPUT`, `TEXTAREA`, or `SELECT` element is focused.
+
 ## [1.1.0] - 2026-12-24
 
 ### Added

@@ -94,6 +94,8 @@
     }
 
     selectedNode = null;
+    pulses = [];
+    updateInspector(null);
     archLabel.textContent = `Architecture: ${arch.join(' → ')}`;
     const rect = canvas.parentElement.getBoundingClientRect();
     layoutNetwork(rect.width, rect.height);
@@ -391,9 +393,12 @@
     },
   ];
 
+  let cmdSelectedIndex = 0;
+
   function openCmd() {
     cmdBackdrop.classList.remove('hidden');
     cmdInput.value = '';
+    cmdSelectedIndex = 0;
     renderCommands('');
     cmdInput.focus();
   }
@@ -405,10 +410,13 @@
   function renderCommands(query) {
     const q = query.trim().toLowerCase();
     const filtered = commands.filter((c) => c.name.toLowerCase().includes(q));
+    if (cmdSelectedIndex >= filtered.length) {
+      cmdSelectedIndex = Math.max(0, filtered.length - 1);
+    }
     cmdList.innerHTML = '';
     filtered.forEach((cmd, idx) => {
       const li = document.createElement('li');
-      li.className = `cmd-item ${idx === 0 ? 'active' : ''}`;
+      li.className = `cmd-item ${idx === cmdSelectedIndex ? 'active' : ''}`;
       li.innerHTML = `<span>${cmd.name}</span><span class="cmd-hint">${cmd.hint}</span>`;
       li.addEventListener('click', () => {
         cmd.run();
@@ -422,7 +430,31 @@
   cmdBackdrop.addEventListener('click', (e) => {
     if (e.target === cmdBackdrop) closeCmd();
   });
-  cmdInput.addEventListener('input', (e) => renderCommands(e.target.value));
+  cmdInput.addEventListener('input', (e) => {
+    cmdSelectedIndex = 0;
+    renderCommands(e.target.value);
+  });
+  cmdInput.addEventListener('keydown', (e) => {
+    const q = cmdInput.value.trim().toLowerCase();
+    const filtered = commands.filter((c) => c.name.toLowerCase().includes(q));
+    if (!filtered.length) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      cmdSelectedIndex = (cmdSelectedIndex + 1) % filtered.length;
+      renderCommands(cmdInput.value);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      cmdSelectedIndex = (cmdSelectedIndex - 1 + filtered.length) % filtered.length;
+      renderCommands(cmdInput.value);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const selected = filtered[cmdSelectedIndex];
+      if (selected) {
+        selected.run();
+        closeCmd();
+      }
+    }
+  });
 
   window.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -431,8 +463,11 @@
     } else if (e.key === 'Escape' && !cmdBackdrop.classList.contains('hidden')) {
       closeCmd();
     } else if (e.code === 'Space' && cmdBackdrop.classList.contains('hidden')) {
-      e.preventDefault();
-      triggerForwardPass();
+      const tag = document.activeElement?.tagName;
+      if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+        e.preventDefault();
+        triggerForwardPass();
+      }
     }
   });
 
