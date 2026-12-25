@@ -11,14 +11,37 @@
     };
   }
 
+  const HIDDEN_ACTIVATIONS = new Set(['tanh', 'relu', 'sigmoid']);
+  const OUTPUT_ACTIVATIONS = new Set(['sigmoid', 'softmax', 'linear']);
+
+  function validateActivations(hiddenActivation, outputActivation, outputDim) {
+    if (!HIDDEN_ACTIVATIONS.has(hiddenActivation)) {
+      throw new Error(
+        `Invalid hidden activation "${hiddenActivation}". Allowed: tanh, relu, sigmoid`
+      );
+    }
+    if (!OUTPUT_ACTIVATIONS.has(outputActivation)) {
+      throw new Error(
+        `Invalid output activation "${outputActivation}". Allowed: sigmoid, softmax, linear`
+      );
+    }
+    if (outputActivation === 'softmax' && outputDim === 1) {
+      throw new Error('softmax output activation requires outputDim > 1');
+    }
+  }
+
   function applyActivation(z, fn = 'sigmoid') {
+    if (fn === 'linear') return z;
     if (fn === 'relu') return Math.max(0, z);
     if (fn === 'tanh') return Math.tanh(z);
-    if (z >= 0) {
-      return 1 / (1 + Math.exp(-z));
+    if (fn === 'sigmoid') {
+      if (z >= 0) {
+        return 1 / (1 + Math.exp(-z));
+      }
+      const ez = Math.exp(z);
+      return ez / (1 + ez);
     }
-    const ez = Math.exp(z);
-    return ez / (1 + ez);
+    throw new Error(`Unknown activation: ${fn}`);
   }
 
   function activateLayer(zVec, fn = 'sigmoid') {
@@ -51,8 +74,16 @@
     if (!Array.isArray(architecture) || architecture.length < 2) {
       throw new Error('Architecture must have at least 2 layers');
     }
+    for (let i = 0; i < architecture.length; i++) {
+      if (!Number.isInteger(architecture[i]) || architecture[i] <= 0) {
+        throw new Error(`Invalid layer dimension at index ${i}: ${architecture[i]}`);
+      }
+    }
     const seed = Number.isFinite(options.seed) ? options.seed : 42;
-    const activation = options.activation || 'sigmoid';
+    const hiddenActivation = options.hiddenActivation || options.activation || 'tanh';
+    const outputActivation = options.outputActivation || 'sigmoid';
+    const outDim = architecture[architecture.length - 1];
+    validateActivations(hiddenActivation, outputActivation, outDim);
     const rng = createRng(seed);
 
     const numLayers = architecture.length;
@@ -76,13 +107,14 @@
     for (let l = 1; l < numLayers; l++) {
       const fanIn = architecture[l - 1];
       const fanOut = architecture[l];
-      const scale = activation === 'relu' ? Math.sqrt(2 / fanIn) : Math.sqrt(1 / fanIn);
+      const layerAct = l === numLayers - 1 ? outputActivation : hiddenActivation;
+      const scale = layerAct === 'relu' ? Math.sqrt(2 / fanIn) : Math.sqrt(1 / fanIn);
       const layerW = new Array(fanOut);
       const layerB = new Array(fanOut);
       for (let j = 0; j < fanOut; j++) {
         const row = new Array(fanIn);
         for (let i = 0; i < fanIn; i++) {
-          row[i] = (rng() * 2 - 1) * Math.max(0.8, scale);
+          row[i] = (rng() * 2 - 1) * scale;
         }
         layerW[j] = row;
         layerB[j] = (rng() * 2 - 1) * 0.5;
@@ -95,7 +127,9 @@
 
     const net = {
       architecture: architecture.slice(),
-      activation,
+      activation: hiddenActivation,
+      hiddenActivation,
+      outputActivation,
       seed,
       weights,
       biases,
@@ -103,12 +137,27 @@
       activations,
     };
 
-    forward(net, activations[0], activation);
+    forward(net, activations[0]);
     return net;
   }
 
-  function forward(net, inputVec, activationFn = net.activation) {
+  function resolveActivations(net, activationOverride) {
+    const outDim = net.architecture[net.architecture.length - 1];
+    let hiddenAct = net.hiddenActivation || net.activation || 'tanh';
+    let outputAct = net.outputActivation || 'sigmoid';
+    if (typeof activationOverride === 'string') {
+      hiddenAct = activationOverride;
+    } else if (activationOverride && typeof activationOverride === 'object') {
+      if (activationOverride.hiddenActivation) hiddenAct = activationOverride.hiddenActivation;
+      if (activationOverride.outputActivation) outputAct = activationOverride.outputActivation;
+    }
+    validateActivations(hiddenAct, outputAct, outDim);
+    return { hiddenAct, outputAct };
+  }
+
+  function forward(net, inputVec, activationOverride) {
     const numLayers = net.architecture.length;
+    const { hiddenAct, outputAct } = resolveActivations(net, activationOverride);
     if (inputVec) {
       for (let i = 0; i < net.architecture[0]; i++) {
         net.activations[0][i] = Number.isFinite(inputVec[i]) ? inputVec[i] : 0;
@@ -132,13 +181,22 @@
         }
         layerZ[j] = sum;
       }
-      net.activations[l] = activateLayer(layerZ, activationFn);
+      const layerAct = l === numLayers - 1 ? outputAct : hiddenAct;
+      net.activations[l] = activateLayer(layerZ, layerAct);
     }
 
     return net.activations[numLayers - 1].slice();
   }
 
   function isSampleCorrect(output, target) {
+    if (!Array.isArray(output) || !Array.isArray(target) || output.length === 0) {
+      return false;
+    }
+    for (let i = 0; i < output.length; i++) {
+      if (!Number.isFinite(output[i]) || !Number.isFinite(target[i])) {
+        return false;
+      }
+    }
     if (output.length === 1) {
       const pred = output[0] >= 0.5 ? 1 : 0;
       const expected = target[0] >= 0.5 ? 1 : 0;
@@ -153,41 +211,74 @@
     return predIdx === targetIdx;
   }
 
-  function computeLoss(net, dataset, activationFn = net.activation) {
+  function validateDataset(net, dataset) {
+    if (!dataset || !dataset.length) return;
+    const inDim = net.architecture[0];
+    const outDim = net.architecture[net.architecture.length - 1];
+    for (let s = 0; s < dataset.length; s++) {
+      const sample = dataset[s];
+      if (!sample || !Array.isArray(sample.input) || sample.input.length !== inDim) {
+        throw new Error(
+          `Dataset sample ${s} input length mismatch: expected ${inDim}, got ${sample && sample.input ? sample.input.length : 'invalid'}`
+        );
+      }
+      if (!Array.isArray(sample.target) || sample.target.length !== outDim) {
+        throw new Error(
+          `Dataset sample ${s} target length mismatch: expected ${outDim}, got ${sample && sample.target ? sample.target.length : 'invalid'}`
+        );
+      }
+    }
+  }
+
+  function computeLoss(net, dataset, activationOverride) {
     if (!dataset || !dataset.length) return 0;
+    validateDataset(net, dataset);
+    const { outputAct } = resolveActivations(net, activationOverride);
     const savedInputs = net.activations[0].slice();
     const outDim = net.architecture[net.architecture.length - 1];
-    let totalSqErr = 0;
+    let totalLoss = 0;
 
     for (let s = 0; s < dataset.length; s++) {
       const sample = dataset[s];
-      const out = forward(net, sample.input, activationFn);
-      for (let k = 0; k < outDim; k++) {
-        const diff = out[k] - sample.target[k];
-        totalSqErr += diff * diff;
+      const out = forward(net, sample.input, activationOverride);
+      if (outputAct === 'softmax') {
+        for (let k = 0; k < outDim; k++) {
+          if (sample.target[k] > 0) {
+            totalLoss -= sample.target[k] * Math.log(Math.max(out[k], 1e-15));
+          }
+        }
+      } else {
+        for (let k = 0; k < outDim; k++) {
+          const diff = out[k] - sample.target[k];
+          totalLoss += diff * diff;
+        }
       }
     }
 
-    forward(net, savedInputs, activationFn);
-    return totalSqErr / (dataset.length * outDim);
+    forward(net, savedInputs, activationOverride);
+    return outputAct === 'softmax'
+      ? totalLoss / dataset.length
+      : totalLoss / (dataset.length * outDim);
   }
 
-  function computeAccuracy(net, dataset, activationFn = net.activation) {
+  function computeAccuracy(net, dataset, activationOverride) {
     if (!dataset || !dataset.length) return 0;
+    validateDataset(net, dataset);
     const savedInputs = net.activations[0].slice();
     let correct = 0;
     for (let s = 0; s < dataset.length; s++) {
-      const out = forward(net, dataset[s].input, activationFn);
+      const out = forward(net, dataset[s].input, activationOverride);
       if (isSampleCorrect(out, dataset[s].target)) correct++;
     }
-    forward(net, savedInputs, activationFn);
+    forward(net, savedInputs, activationOverride);
     return correct / dataset.length;
   }
 
-  function computeGradients(net, dataset, activationFn = net.activation) {
+  function computeGradients(net, dataset, activationOverride) {
     const numLayers = net.architecture.length;
     const outDim = net.architecture[numLayers - 1];
     const nSamples = dataset ? dataset.length : 0;
+    const { hiddenAct, outputAct } = resolveActivations(net, activationOverride);
     const savedInputs = net.activations[0].slice();
 
     const dWeights = new Array(numLayers);
@@ -210,20 +301,31 @@
       };
     }
 
-    let totalSqErr = 0;
+    validateDataset(net, dataset);
+
+    let totalLoss = 0;
     let correct = 0;
-    const lossScale = 2 / (nSamples * outDim);
+    const mseScale = 2 / (nSamples * outDim);
 
     for (let s = 0; s < nSamples; s++) {
       const sample = dataset[s];
-      const out = forward(net, sample.input, activationFn);
+      const out = forward(net, sample.input, activationOverride);
       if (isSampleCorrect(out, sample.target)) correct++;
 
       let dA = new Array(outDim);
-      for (let k = 0; k < outDim; k++) {
-        const diff = out[k] - sample.target[k];
-        totalSqErr += diff * diff;
-        dA[k] = lossScale * diff;
+      if (outputAct === 'softmax') {
+        for (let k = 0; k < outDim; k++) {
+          if (sample.target[k] > 0) {
+            totalLoss -= sample.target[k] * Math.log(Math.max(out[k], 1e-15));
+          }
+          dA[k] = (out[k] - sample.target[k]) / nSamples;
+        }
+      } else {
+        for (let k = 0; k < outDim; k++) {
+          const diff = out[k] - sample.target[k];
+          totalLoss += diff * diff;
+          dA[k] = mseScale * diff;
+        }
       }
 
       for (let l = numLayers - 1; l >= 1; l--) {
@@ -233,27 +335,27 @@
         const layerZ = net.z[l];
         const prevA = net.activations[l - 1];
         const layerW = net.weights[l];
+        const layerAct = l === numLayers - 1 ? outputAct : hiddenAct;
 
         const delta = new Array(fanOut);
-        if (activationFn === 'softmax') {
-          let dot = 0;
+        if (layerAct === 'softmax') {
           for (let j = 0; j < fanOut; j++) {
-            dot += dA[j] * layerA[j];
+            delta[j] = dA[j];
           }
+        } else if (layerAct === 'linear') {
           for (let j = 0; j < fanOut; j++) {
-            delta[j] = layerA[j] * (dA[j] - dot);
+            delta[j] = dA[j];
           }
-        } else if (activationFn === 'tanh') {
+        } else if (layerAct === 'tanh') {
           for (let j = 0; j < fanOut; j++) {
             const a = layerA[j];
             delta[j] = dA[j] * (1 - a * a);
           }
-        } else if (activationFn === 'relu') {
+        } else if (layerAct === 'relu') {
           for (let j = 0; j < fanOut; j++) {
             delta[j] = layerZ[j] > 0 ? dA[j] : 0;
           }
         } else {
-          // sigmoid
           for (let j = 0; j < fanOut; j++) {
             const a = layerA[j];
             delta[j] = dA[j] * a * (1 - a);
@@ -283,10 +385,10 @@
       }
     }
 
-    forward(net, savedInputs, activationFn);
+    forward(net, savedInputs, activationOverride);
 
     return {
-      loss: totalSqErr / (nSamples * outDim),
+      loss: outputAct === 'softmax' ? totalLoss / nSamples : totalLoss / (nSamples * outDim),
       accuracy: correct / nSamples,
       dWeights,
       dBiases,
@@ -297,14 +399,20 @@
     if (!dataset || !dataset.length) {
       return { loss: 0, accuracy: 0, epochsRun: 0 };
     }
+    validateDataset(net, dataset);
     const lr = Number.isFinite(options.learningRate) ? options.learningRate : 0.5;
     const epochs = Math.max(1, Math.floor(options.epochs || 1));
-    const activationFn = options.activation || net.activation;
+    const activationOverride = options.hiddenActivation || options.outputActivation
+      ? {
+          hiddenActivation: options.hiddenActivation || net.hiddenActivation || net.activation,
+          outputActivation: options.outputActivation || net.outputActivation || 'sigmoid',
+        }
+      : options.activation;
     const numLayers = net.architecture.length;
 
     let lastMetrics = null;
     for (let ep = 0; ep < epochs; ep++) {
-      const grads = computeGradients(net, dataset, activationFn);
+      const grads = computeGradients(net, dataset, activationOverride);
       for (let l = 1; l < numLayers; l++) {
         const fanOut = net.architecture[l];
         const fanIn = net.architecture[l - 1];
@@ -318,9 +426,8 @@
       lastMetrics = grads;
     }
 
-    // Recompute loss/accuracy after final update
-    const loss = computeLoss(net, dataset, activationFn);
-    const accuracy = computeAccuracy(net, dataset, activationFn);
+    const loss = computeLoss(net, dataset, activationOverride);
+    const accuracy = computeAccuracy(net, dataset, activationOverride);
 
     return {
       loss,
@@ -330,7 +437,7 @@
     };
   }
 
-  function checkGradients(net, dataset, activationFn = net.activation, eps = 1e-5) {
+  function checkGradients(net, dataset, activationOverride, eps = 1e-5) {
     if (!dataset || !dataset.length) {
       return {
         maxRelError: 0,
@@ -339,19 +446,29 @@
         passed: false,
       };
     }
-    const analytical = computeGradients(net, dataset, activationFn);
+    validateDataset(net, dataset);
+    const analytical = computeGradients(net, dataset, activationOverride);
     const numLayers = net.architecture.length;
     let maxRelError = 0;
     let maxAbsError = 0;
     let paramCount = 0;
+    let hasNonFinite = !Number.isFinite(analytical.loss);
 
     function recordError(anal, num) {
+      paramCount++;
+      if (!Number.isFinite(anal) || !Number.isFinite(num)) {
+        hasNonFinite = true;
+        return;
+      }
       const absErr = Math.abs(anal - num);
       const denom = Math.max(1e-8, Math.abs(anal) + Math.abs(num));
       const relErr = absErr / denom;
+      if (!Number.isFinite(absErr) || !Number.isFinite(relErr)) {
+        hasNonFinite = true;
+        return;
+      }
       if (absErr > maxAbsError) maxAbsError = absErr;
       if (relErr > maxRelError) maxRelError = relErr;
-      paramCount++;
     }
 
     for (let l = 1; l < numLayers; l++) {
@@ -361,9 +478,9 @@
       for (let j = 0; j < fanOut; j++) {
         const origB = net.biases[l][j];
         net.biases[l][j] = origB + eps;
-        const lossPlus = computeLoss(net, dataset, activationFn);
+        const lossPlus = computeLoss(net, dataset, activationOverride);
         net.biases[l][j] = origB - eps;
-        const lossMinus = computeLoss(net, dataset, activationFn);
+        const lossMinus = computeLoss(net, dataset, activationOverride);
         net.biases[l][j] = origB;
         const numB = (lossPlus - lossMinus) / (2 * eps);
         recordError(analytical.dBiases[l][j], numB);
@@ -371,9 +488,9 @@
         for (let i = 0; i < fanIn; i++) {
           const origW = net.weights[l][j][i];
           net.weights[l][j][i] = origW + eps;
-          const lPlus = computeLoss(net, dataset, activationFn);
+          const lPlus = computeLoss(net, dataset, activationOverride);
           net.weights[l][j][i] = origW - eps;
-          const lMinus = computeLoss(net, dataset, activationFn);
+          const lMinus = computeLoss(net, dataset, activationOverride);
           net.weights[l][j][i] = origW;
           const numW = (lPlus - lMinus) / (2 * eps);
           recordError(analytical.dWeights[l][j][i], numW);
@@ -381,11 +498,18 @@
       }
     }
 
+    const passed =
+      paramCount > 0 &&
+      !hasNonFinite &&
+      Number.isFinite(maxRelError) &&
+      Number.isFinite(maxAbsError) &&
+      maxRelError < 1e-5;
+
     return {
-      maxRelError,
-      maxAbsError,
+      maxRelError: hasNonFinite ? NaN : maxRelError,
+      maxAbsError: hasNonFinite ? NaN : maxAbsError,
       paramCount,
-      passed: maxRelError < 1e-5,
+      passed,
     };
   }
 
@@ -469,7 +593,12 @@
   }
 
   const NeuralEngine = {
+    HIDDEN_ACTIVATIONS,
+    OUTPUT_ACTIVATIONS,
     createRng,
+    validateActivations,
+    validateDataset,
+    isSampleCorrect,
     applyActivation,
     activateLayer,
     createNetwork,

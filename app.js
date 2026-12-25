@@ -77,21 +77,6 @@
   let targetEpochs = 400;
   let trainHistory = [];
 
-  function applyActivation(z, fn = activationFn) {
-    if (fn === 'relu') return Math.max(0, z);
-    if (fn === 'tanh') return Math.tanh(z);
-    return 1 / (1 + Math.exp(-z));
-  }
-
-  function escapeHtml(str) {
-    return String(str)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
-  }
-
   // Kinetic typography setup
   document.querySelectorAll('[data-kinetic]').forEach((el) => {
     const text = el.dataset.kinetic || el.textContent;
@@ -528,31 +513,82 @@
       tctx.stroke();
     }
 
-    if (trainHistory.length < 2) {
+    if (trainHistory.length === 0) {
       tctx.fillStyle = '#8b9bb4';
       tctx.font = '11px ui-monospace, monospace';
-      tctx.fillText('Run Step or Train to plot MSE Loss & Accuracy', 12, h / 2 + 4);
+      tctx.fillText('Run Step or Train to plot Loss & Accuracy', 12, h / 2 + 4);
       return;
     }
 
     let maxLoss = 0.25;
+    let minEpoch = Infinity;
+    let maxEpoch = -Infinity;
     for (const pt of trainHistory) {
-      if (pt.loss > maxLoss) maxLoss = pt.loss;
+      if (Number.isFinite(pt.loss) && pt.loss > maxLoss) maxLoss = pt.loss;
+      if (Number.isFinite(pt.epoch)) {
+        if (pt.epoch < minEpoch) minEpoch = pt.epoch;
+        if (pt.epoch > maxEpoch) maxEpoch = pt.epoch;
+      }
     }
+    if (!Number.isFinite(minEpoch)) minEpoch = 0;
+    if (!Number.isFinite(maxEpoch)) maxEpoch = 1;
+    const epochSpan = Math.max(1, maxEpoch - minEpoch);
 
-    const pad = 8;
-    const plotW = w - pad * 2;
-    const plotH = h - pad * 2;
+    const padLeft = 38;
+    const padRight = 8;
+    const padY = 10;
+    const plotW = Math.max(1, w - padLeft - padRight);
+    const plotH = Math.max(1, h - padY * 2);
+
+    // Y-axis scale labels
+    tctx.fillStyle = '#8b9bb4';
+    tctx.font = '10px ui-monospace, monospace';
+    tctx.fillText(maxLoss.toFixed(2), 4, padY + 8);
+    tctx.fillText('0.00', 4, h - padY);
+
+    const getX = (pt) =>
+      trainHistory.length === 1
+        ? padLeft + plotW / 2
+        : padLeft + ((pt.epoch - minEpoch) / epochSpan) * plotW;
+
+    if (trainHistory.length === 1) {
+      const pt = trainHistory[0];
+      const x = getX(pt);
+      if (Number.isFinite(pt.loss)) {
+        const yLoss = padY + plotH - Math.min(1, Math.max(0, pt.loss / maxLoss)) * plotH;
+        tctx.fillStyle = '#38bdf8';
+        tctx.beginPath();
+        tctx.arc(x, yLoss, 3, 0, Math.PI * 2);
+        tctx.fill();
+      }
+      if (Number.isFinite(pt.accuracy)) {
+        const yAcc = padY + plotH - Math.min(1, Math.max(0, pt.accuracy)) * plotH;
+        tctx.fillStyle = '#34d399';
+        tctx.beginPath();
+        tctx.arc(x, yAcc, 3, 0, Math.PI * 2);
+        tctx.fill();
+      }
+      return;
+    }
 
     // Loss curve (blue/cyan)
     tctx.strokeStyle = '#38bdf8';
     tctx.lineWidth = 1.8;
     tctx.beginPath();
-    trainHistory.forEach((pt, idx) => {
-      const x = pad + (idx / (trainHistory.length - 1)) * plotW;
-      const y = pad + plotH - Math.min(1, pt.loss / maxLoss) * plotH;
-      if (idx === 0) tctx.moveTo(x, y);
-      else tctx.lineTo(x, y);
+    let penDown = false;
+    trainHistory.forEach((pt) => {
+      if (!Number.isFinite(pt.loss) || !Number.isFinite(pt.epoch)) {
+        penDown = false;
+        return;
+      }
+      const x = getX(pt);
+      const y = padY + plotH - Math.min(1, Math.max(0, pt.loss / maxLoss)) * plotH;
+      if (!penDown) {
+        tctx.moveTo(x, y);
+        penDown = true;
+      } else {
+        tctx.lineTo(x, y);
+      }
     });
     tctx.stroke();
 
@@ -560,11 +596,20 @@
     tctx.strokeStyle = '#34d399';
     tctx.lineWidth = 1.8;
     tctx.beginPath();
-    trainHistory.forEach((pt, idx) => {
-      const x = pad + (idx / (trainHistory.length - 1)) * plotW;
-      const y = pad + plotH - pt.accuracy * plotH;
-      if (idx === 0) tctx.moveTo(x, y);
-      else tctx.lineTo(x, y);
+    penDown = false;
+    trainHistory.forEach((pt) => {
+      if (!Number.isFinite(pt.accuracy) || !Number.isFinite(pt.epoch)) {
+        penDown = false;
+        return;
+      }
+      const x = getX(pt);
+      const y = padY + plotH - Math.min(1, Math.max(0, pt.accuracy)) * plotH;
+      if (!penDown) {
+        tctx.moveTo(x, y);
+        penDown = true;
+      } else {
+        tctx.lineTo(x, y);
+      }
     });
     tctx.stroke();
   }
@@ -627,6 +672,7 @@
     runLiveForwardPass();
     syncInspectorValuesInPlace();
     heatmapDirty = true;
+    clearGradCheckReadout();
     updateTrainingMetrics(res.loss, res.accuracy);
     renderTrainingChart();
   }
@@ -658,10 +704,16 @@
   }
 
   function runGradientVerification() {
+    if (isTraining) {
+      isTraining = false;
+      if (trainStatusChip) trainStatusChip.textContent = 'Idle';
+    }
     ensureDatasetArchitecture();
     const check = Engine.checkGradients(net, currentDataset.samples, activationFn, 1e-5);
     if (gradCheckReadout) {
-      const label = `${check.maxRelError.toExponential(2)} (${check.passed ? 'PASS' : 'FAIL'})`;
+      const label = Number.isFinite(check.maxRelError)
+        ? `${check.maxRelError.toExponential(2)} (${check.passed ? 'PASS' : 'FAIL'})`
+        : 'NaN (FAIL)';
       gradCheckReadout.textContent = label;
       gradCheckReadout.className = `stat-value grad-value ${check.passed ? 'grad-pass' : 'grad-fail'}`;
     }

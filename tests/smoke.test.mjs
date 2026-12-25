@@ -21,35 +21,25 @@ test('index.html has Simulated Weights / Real Forward Pass badge and activation 
   assert.match(html, /id="btn-grad-check"/);
 });
 
-test('app.js implements applyActivation for relu, sigmoid, and tanh', () => {
-  const js = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
-  assert.match(js, /function applyActivation/);
-  assert.match(js, /Math\.max\(0,\s*z\)/);
-  assert.match(js, /Math\.tanh\(z\)/);
-  assert.match(js, /1 \/ \(1 \+ Math\.exp\(-z\)\)/);
-});
-
-test('applyActivation produces exact known-answer numerical outputs for relu, sigmoid, and tanh', () => {
-  const js = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
-  const match = js.match(/function applyActivation\(z,\s*fn\s*=\s*activationFn\)\s*\{[\s\S]*?\n  \}/);
-  assert.ok(match, 'applyActivation function should exist in app.js');
-  const fnSource = match[0].replace('fn = activationFn', "fn = 'sigmoid'");
-  const applyActivation = new Function(`${fnSource}; return applyActivation;`)();
-
+test('NeuralEngine.applyActivation produces exact known-answer numerical outputs for relu, sigmoid, tanh, and linear', () => {
   // ReLU
-  assert.equal(applyActivation(-3.5, 'relu'), 0);
-  assert.equal(applyActivation(0, 'relu'), 0);
-  assert.equal(applyActivation(2.75, 'relu'), 2.75);
+  assert.equal(NeuralEngine.applyActivation(-3.5, 'relu'), 0);
+  assert.equal(NeuralEngine.applyActivation(0, 'relu'), 0);
+  assert.equal(NeuralEngine.applyActivation(2.75, 'relu'), 2.75);
 
   // Sigmoid
-  assert.equal(applyActivation(0, 'sigmoid'), 0.5);
-  assert.ok(Math.abs(applyActivation(2, 'sigmoid') - 1 / (1 + Math.exp(-2))) < 1e-12);
-  assert.ok(Math.abs(applyActivation(-2, 'sigmoid') - 1 / (1 + Math.exp(2))) < 1e-12);
+  assert.equal(NeuralEngine.applyActivation(0, 'sigmoid'), 0.5);
+  assert.ok(Math.abs(NeuralEngine.applyActivation(2, 'sigmoid') - 1 / (1 + Math.exp(-2))) < 1e-12);
+  assert.ok(Math.abs(NeuralEngine.applyActivation(-2, 'sigmoid') - 1 / (1 + Math.exp(2))) < 1e-12);
 
   // Tanh
-  assert.equal(applyActivation(0, 'tanh'), 0);
-  assert.ok(Math.abs(applyActivation(1.5, 'tanh') - Math.tanh(1.5)) < 1e-12);
-  assert.ok(Math.abs(applyActivation(-1.5, 'tanh') - Math.tanh(-1.5)) < 1e-12);
+  assert.equal(NeuralEngine.applyActivation(0, 'tanh'), 0);
+  assert.ok(Math.abs(NeuralEngine.applyActivation(1.5, 'tanh') - Math.tanh(1.5)) < 1e-12);
+  assert.ok(Math.abs(NeuralEngine.applyActivation(-1.5, 'tanh') - Math.tanh(-1.5)) < 1e-12);
+
+  // Linear
+  assert.equal(NeuralEngine.applyActivation(-4.25, 'linear'), -4.25);
+  assert.equal(NeuralEngine.applyActivation(3.5, 'linear'), 3.5);
 });
 
 test('NeuralEngine seeded PRNG creates deterministic identical networks', () => {
@@ -78,13 +68,13 @@ test('NeuralEngine forward computes exact z = W*a + b and activations for sigmoi
 
   const x = [2.0, -1.0];
   // z1 = [0.5*2 + (-1)*(-1) + 0.1, 1.5*2 + 0.25*(-1) - 0.2] = [2.1, 2.55]
-  const outRelu = NeuralEngine.forward(net, x, 'relu');
+  const outRelu = NeuralEngine.forward(net, x, { hiddenActivation: 'relu', outputActivation: 'linear' });
   // a1 = [2.1, 2.55]
   // z2 = [1.0*2.1 - 0.5*2.55 + 0, -0.5*2.1 + 2.0*2.55 + 0.3] = [0.825, 4.35]
   assert.ok(Math.abs(outRelu[0] - 0.825) < 1e-12);
   assert.ok(Math.abs(outRelu[1] - 4.35) < 1e-12);
 
-  const outSoftmax = NeuralEngine.forward(net, x, 'softmax');
+  const outSoftmax = NeuralEngine.forward(net, x, { hiddenActivation: 'relu', outputActivation: 'softmax' });
   const sumSoftmax = outSoftmax[0] + outSoftmax[1];
   assert.ok(Math.abs(sumSoftmax - 1) < 1e-12);
   assert.ok(outSoftmax[0] > 0 && outSoftmax[1] > 0);
@@ -125,8 +115,8 @@ test('NeuralEngine analytical backpropagation matches numerical gradients across
     `relu gradient check failed: maxRelError=${reluRes.maxRelError}`
   );
 
-  const smNet = NeuralEngine.createNetwork([2, 4, 2], { seed: 55, activation: 'softmax' });
-  const smRes = NeuralEngine.checkGradients(smNet, dataset2to2, 'softmax', 1e-5);
+  const smNet = NeuralEngine.createNetwork([2, 4, 2], { seed: 55, hiddenActivation: 'tanh', outputActivation: 'softmax' });
+  const smRes = NeuralEngine.checkGradients(smNet, dataset2to2, undefined, 1e-5);
   assert.ok(
     smRes.maxRelError < 1e-6,
     `softmax gradient check failed: maxRelError=${smRes.maxRelError}`
@@ -146,12 +136,15 @@ test('NeuralEngine trains XOR to 100% accuracy and reduces loss on 2D datasets',
   assert.equal(result.accuracy, 1, 'Expected XOR accuracy to reach 100%');
 
   const circle = NeuralEngine.getDataset('circle', 42);
-  const circleNet = NeuralEngine.createNetwork(circle.recommendedArch, { seed: 11, activation: 'tanh' });
-  const circleStart = NeuralEngine.computeLoss(circleNet, circle.samples, 'tanh');
+  const circleNet = NeuralEngine.createNetwork(circle.recommendedArch, {
+    seed: 11,
+    hiddenActivation: 'tanh',
+    outputActivation: 'softmax',
+  });
+  const circleStart = NeuralEngine.computeLoss(circleNet, circle.samples);
   const circleEnd = NeuralEngine.trainStep(circleNet, circle.samples, {
     learningRate: 0.5,
     epochs: 300,
-    activation: 'tanh',
   });
   assert.ok(circleEnd.loss < circleStart, '2D Circle loss should decrease during training');
   assert.ok(circleEnd.accuracy >= 0.85, `Expected circle accuracy >= 85%, got ${circleEnd.accuracy}`);
@@ -189,7 +182,73 @@ test('P0 regressions: pulses decoupled from math, dirty flags used, renderComman
   const js = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
   assert.match(js, /inspectorDirty/);
   assert.match(js, /heatmapDirty/);
-  assert.match(js, /function escapeHtml/);
   assert.doesNotMatch(js, /p\.edge\.dst\.activation\s*=/);
   assert.doesNotMatch(js, /li\.innerHTML\s*=\s*`<span>\$\{cmd\.name\}/);
+});
+
+test('Sprint 4: activation separation, validation, and softmax restrictions', () => {
+  assert.throws(() => NeuralEngine.createNetwork([2, 4, 2], { hiddenActivation: 'softmax' }), /Invalid hidden activation/);
+  assert.throws(() => NeuralEngine.createNetwork([2, 4, 2], { hiddenActivation: 'bogus' }), /Invalid hidden activation/);
+  assert.throws(() => NeuralEngine.createNetwork([2, 4, 2], { outputActivation: 'bogus' }), /Invalid output activation/);
+  assert.throws(() => NeuralEngine.createNetwork([2, 4, 1], { outputActivation: 'softmax' }), /outputDim > 1/);
+  assert.throws(() => NeuralEngine.applyActivation(1, 'unknown'), /Unknown activation/);
+});
+
+test('Sprint 4: invalid architecture dimensions and dataset sample length validation', () => {
+  assert.throws(() => NeuralEngine.createNetwork([2, 0, 1]), /Invalid layer dimension/);
+  assert.throws(() => NeuralEngine.createNetwork([2, -3, 1]), /Invalid layer dimension/);
+  assert.throws(() => NeuralEngine.createNetwork([2, 2.5, 1]), /Invalid layer dimension/);
+
+  const net = NeuralEngine.createNetwork([2, 4, 1], { seed: 42 });
+  assert.throws(() => NeuralEngine.computeLoss(net, [{ input: [1], target: [0] }]), /input length mismatch/);
+  assert.throws(() => NeuralEngine.computeLoss(net, [{ input: [1, 0], target: [0, 1] }]), /target length mismatch/);
+});
+
+test('Sprint 4: NaN/Infinity guards in checkGradients and isSampleCorrect', () => {
+  assert.equal(NeuralEngine.isSampleCorrect([NaN], [1]), false);
+  assert.equal(NeuralEngine.isSampleCorrect([Infinity], [0]), false);
+  assert.equal(NeuralEngine.isSampleCorrect([0.9, NaN], [1, 0]), false);
+
+  const net = NeuralEngine.createNetwork([2, 3, 1], { seed: 42 });
+  net.weights[1][0][0] = NaN;
+  const ds = NeuralEngine.getDataset('xor').samples;
+  const check = NeuralEngine.checkGradients(net, ds);
+  assert.equal(check.passed, false);
+});
+
+test('Sprint 4: numerical gradient check passes for hidden+output combinations including softmax+CE and linear', () => {
+  const circle = NeuralEngine.getDataset('circle', 42).samples.slice(0, 8);
+  const combos = [
+    { hiddenActivation: 'tanh', outputActivation: 'sigmoid' },
+    { hiddenActivation: 'relu', outputActivation: 'sigmoid' },
+    { hiddenActivation: 'tanh', outputActivation: 'softmax' },
+    { hiddenActivation: 'sigmoid', outputActivation: 'linear' },
+  ];
+  for (const combo of combos) {
+    const net = NeuralEngine.createNetwork([2, 4, 2], { seed: 123, ...combo });
+    const check = NeuralEngine.checkGradients(net, circle);
+    assert.equal(check.passed, true, `Gradient check failed for ${combo.hiddenActivation}+${combo.outputActivation}: maxRelError=${check.maxRelError}`);
+  }
+});
+
+test('Sprint 4: default XOR and Circle configurations converge to >= 95% accuracy deterministically', () => {
+  // XOR
+  const xor = NeuralEngine.getDataset('xor', 42);
+  const xorNet = NeuralEngine.createNetwork(xor.recommendedArch, {
+    seed: 42,
+    hiddenActivation: 'tanh',
+    outputActivation: 'sigmoid',
+  });
+  const xorRes = NeuralEngine.trainStep(xorNet, xor.samples, { learningRate: 0.5, epochs: 400 });
+  assert.ok(xorRes.accuracy >= 0.95, `XOR accuracy ${xorRes.accuracy} < 0.95`);
+
+  // Circle
+  const circle = NeuralEngine.getDataset('circle', 42);
+  const circleNet = NeuralEngine.createNetwork(circle.recommendedArch, {
+    seed: 42,
+    hiddenActivation: 'tanh',
+    outputActivation: 'softmax',
+  });
+  const circleRes = NeuralEngine.trainStep(circleNet, circle.samples, { learningRate: 0.5, epochs: 400 });
+  assert.ok(circleRes.accuracy >= 0.95, `Circle accuracy ${circleRes.accuracy} < 0.95`);
 });
