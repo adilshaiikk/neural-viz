@@ -252,3 +252,28 @@ test('Sprint 4: default XOR and Circle configurations converge to >= 95% accurac
   const circleRes = NeuralEngine.trainStep(circleNet, circle.samples, { learningRate: 0.5, epochs: 400 });
   assert.ok(circleRes.accuracy >= 0.95, `Circle accuracy ${circleRes.accuracy} < 0.95`);
 });
+
+
+test('NeuralEngine rejects non-finite dataset values and oversized browser workloads', () => {
+  const net = NeuralEngine.createNetwork([2, 3, 1], { seed: 42 });
+  assert.throws(
+    () => NeuralEngine.computeLoss(net, [{ input: [0.2, NaN], target: [1] }]),
+    /inputs must all be finite/
+  );
+  assert.throws(
+    () => NeuralEngine.trainStep(net, [{ input: [0.2, 0.3], target: [Infinity] }]),
+    /targets must all be finite/
+  );
+  assert.throws(
+    () => NeuralEngine.createNetwork([2, 512, 512, 1]),
+    /100000-parameter browser safety limit/
+  );
+  assert.throws(
+    () => NeuralEngine.createNetwork([2, 1025, 1]),
+    /allowed range: 1–1024/
+  );
+  assert.throws(
+    () => NeuralEngine.createNetwork(Array(17).fill(2)),
+    /cannot exceed 16 layers/
+  );
+});
