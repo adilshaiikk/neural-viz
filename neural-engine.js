@@ -74,10 +74,18 @@
     if (!Array.isArray(architecture) || architecture.length < 2) {
       throw new Error('Architecture must have at least 2 layers');
     }
+    if (architecture.length > 16) {
+      throw new RangeError('Architecture cannot exceed 16 layers.');
+    }
+    let parameterCount = 0;
     for (let i = 0; i < architecture.length; i++) {
-      if (!Number.isInteger(architecture[i]) || architecture[i] <= 0) {
-        throw new Error(`Invalid layer dimension at index ${i}: ${architecture[i]}`);
+      if (!Number.isInteger(architecture[i]) || architecture[i] <= 0 || architecture[i] > 1024) {
+        throw new Error(`Invalid layer dimension at index ${i}: ${architecture[i]} (allowed range: 1–1024)`);
       }
+      if (i > 0) parameterCount += architecture[i - 1] * architecture[i] + architecture[i];
+    }
+    if (parameterCount > 100000) {
+      throw new RangeError(`Network exceeds the 100000-parameter browser safety limit (${parameterCount}).`);
     }
     const seed = Number.isFinite(options.seed) ? options.seed : 42;
     const hiddenActivation = options.hiddenActivation || options.activation || 'tanh';
@@ -213,6 +221,9 @@
 
   function validateDataset(net, dataset) {
     if (!dataset || !dataset.length) return;
+    if (!Array.isArray(dataset) || dataset.length > 50000) {
+      throw new RangeError('Dataset must be an array containing no more than 50000 samples.');
+    }
     const inDim = net.architecture[0];
     const outDim = net.architecture[net.architecture.length - 1];
     for (let s = 0; s < dataset.length; s++) {
@@ -226,6 +237,12 @@
         throw new Error(
           `Dataset sample ${s} target length mismatch: expected ${outDim}, got ${sample && sample.target ? sample.target.length : 'invalid'}`
         );
+      }
+      if (!sample.input.every(Number.isFinite)) {
+        throw new TypeError(`Dataset sample ${s} inputs must all be finite numbers.`);
+      }
+      if (!sample.target.every(Number.isFinite)) {
+        throw new TypeError(`Dataset sample ${s} targets must all be finite numbers.`);
       }
     }
   }
