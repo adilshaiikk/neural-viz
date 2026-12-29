@@ -143,7 +143,7 @@ kbd {
   position: relative;
   z-index: 2;
   display: grid;
-  grid-template-columns: 1fr 340px;
+  grid-template-columns: 1fr 370px;
   height: calc(100vh - 58px);
 }
 
@@ -311,17 +311,109 @@ kbd {
 }
 
 .control-row select,
-.control-row input[type="range"] {
+.control-row input[type="range"],
+.control-row input[type="number"] {
   width: 100%;
   accent-color: var(--accent);
 }
 
-.control-row select {
+.control-row select,
+.control-row input[type="number"],
+.inspector-input {
   background: rgba(7, 9, 15, 0.9);
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 6px 8px;
+  font-family: ui-monospace, monospace;
+  font-size: 0.78rem;
+}
+
+.control-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.btn-row-4 {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.btn-sm {
+  padding: 6px 6px;
+  font-size: 0.75rem;
+  justify-content: center;
+}
+
+.btn-mt {
+  margin-top: 10px;
+}
+
+.grad-value {
+  font-size: 0.76rem;
+}
+
+.grad-pass {
+  color: #34d399;
+}
+
+.grad-fail {
+  color: #fb7185;
+}
+
+#training-chart {
+  width: 100%;
+  height: 110px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(3, 6, 12, 0.75);
+  display: block;
+}
+
+.chart-legend {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.legend-loss {
+  color: #38bdf8;
+}
+
+.legend-acc {
+  color: #34d399;
+}
+
+.inspector-edit-list {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 190px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.inspector-edit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.inspector-input {
+  width: 96px;
+  padding: 4px 6px;
+  text-align: right;
+}
+
+.legend-bar.diverging {
+  background: linear-gradient(90deg, #a855f7, #1e293b 50%, #38bdf8);
 }
 
 /* Command Palette */
